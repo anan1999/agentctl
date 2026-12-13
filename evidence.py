@@ -3,8 +3,10 @@
 from datetime import datetime, timezone
 import json
 import math
+from pathlib import Path
 
 import tracking
+import trials
 
 
 def add_commands(sub):
@@ -13,7 +15,9 @@ def add_commands(sub):
     outcome = verify.add_mutually_exclusive_group(required=True)
     outcome.add_argument("--passed", dest="passed", action="store_const", const=True)
     outcome.add_argument("--failed", dest="passed", action="store_const", const=False)
-    verify.add_argument("--verifier", required=True, metavar="ID")
+    verifier = verify.add_mutually_exclusive_group(required=True)
+    verifier.add_argument("--verifier", metavar="ID")
+    verifier.add_argument("--verifier-file", type=Path, metavar="FILE")
     verify.add_argument("--elapsed-ms", type=float, metavar="NUMBER")
     verify.add_argument("--cost", type=float, metavar="NUMBER")
     verify.add_argument("--cost-unit", metavar="LABEL")
@@ -62,9 +66,25 @@ def _validate_verification(verification):
             _validate_metric(verification[metric])
 
 
+def _trial_metadata(home, plan):
+    if "trial" not in plan:
+        return None
+    trial = plan["trial"]
+    if (not isinstance(trial, dict) or not _identifier(trial.get("id"))
+            or trial.get("arm") not in ("baseline", "candidate")):
+        raise ValueError("計畫的試驗資料無效")
+    registered = trials.read_details(home, trial["id"])
+    arm = trial["arm"]
+    expected = {field: registered[field] for field in ("id", "case", "commit", "verifier")}
+    if trial != dict(expected, arm=arm) or registered[arm] != plan["id"]:
+        raise ValueError("計畫與試驗登記資料不符")
+    return trial
+
+
 def run(args):
     path = _plan_path(args.home, args.plan_id)
-    verification = {"passed": args.passed, "verifier": args.verifier,
+    verifier = trials._verifier_id(args.verifier_file) if args.verifier_file else args.verifier
+    verification = {"passed": args.passed, "verifier": verifier,
                     "verified_at": datetime.now(timezone.utc).isoformat()}
     for field in ("elapsed_ms", "cost", "cost_unit"):
         value = getattr(args, field)
@@ -80,6 +100,9 @@ def run(args):
     try:
         plan = tracking._read_plan(path)
         _require_terminal(plan)
+        trial = _trial_metadata(args.home, plan)
+        if trial and trial["verifier"] != verifier:
+            raise ValueError("驗收規格與試驗建立時的指紋不符")
         if "verification" in plan:
             raise ValueError("此計畫已有驗收結果")
         plan["verification"] = verification
@@ -94,12 +117,15 @@ def _load_run(home, plan_id):
     _require_terminal(plan)
     verification = plan.get("verification")
     _validate_verification(verification)
+    trial = _trial_metadata(home, plan)
+    if trial and trial["verifier"] != verification["verifier"]:
+        raise ValueError("驗收規格與試驗建立時的指紋不符")
     result = {field: verification[field] for field in ("passed", "elapsed_ms", "cost")
               if field in verification}
     if "elapsed_ms" not in result and "run_elapsed_ms" in plan:
         _validate_metric(plan["run_elapsed_ms"])
         result["elapsed_ms"] = plan["run_elapsed_ms"]
-    return result, verification["verifier"], verification.get("cost_unit")
+    return result, verification["verifier"], verification.get("cost_unit"), trial
 
 
 def _unique_object(items):
@@ -118,11 +144,14 @@ def read_comparison_json(path):
         raise ValueError("配對結果檔無法讀取") from None
 
 
-def load_pairs(path, home):
+def load_pairs(path, home, additional_paths=()):
     """Normalize plan references into the same outcomes as a result file."""
-    rows = read_comparison_json(path)
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("計畫配對須為非空陣列")
+    rows = []
+    for manifest in (path, *additional_paths):
+        batch = read_comparison_json(manifest)
+        if not isinstance(batch, list) or not batch:
+            raise ValueError("計畫配對須為非空陣列")
+        rows.extend(batch)
     case_ids, plan_ids = set(), set()
     pairs = []
     cost_unit = None
@@ -138,8 +167,13 @@ def load_pairs(path, home):
             raise ValueError("配對計畫 ID 不可重複")
         case_ids.add(case_id)
         plan_ids.update((baseline, candidate))
-        base, base_verifier, base_unit = _load_run(home, baseline)
-        alt, alt_verifier, alt_unit = _load_run(home, candidate)
+        base, base_verifier, base_unit, base_trial = _load_run(home, baseline)
+        alt, alt_verifier, alt_unit, alt_trial = _load_run(home, candidate)
+        if base_trial or alt_trial:
+            if (not base_trial or not alt_trial or
+                    base_trial["case"] != case_id or base_trial["arm"] != "baseline" or
+                    alt_trial != dict(base_trial, arm="candidate")):
+                raise ValueError("配對需引用同一試驗的基準組與候選組")
         if base_verifier != alt_verifier:
             raise ValueError("同一案例的兩個計畫需使用相同的驗收規格")
         if base_unit is not None and alt_unit is not None:

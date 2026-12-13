@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Create paired agent plans from a clean Git commit with a shared verifier fingerprint.
+- Keep implementer and reviewer settings matched, then add a tester to the candidate.
+- Compare verified outcomes through the generated manifest.
+
 ## 0.3.1
 
 - Record external acceptance results separately from adapter exit status.

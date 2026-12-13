@@ -27,3 +27,5 @@ description: 開發前規劃多代理分工，依難度、可用模型與技能�
 用 benchmark CASES --min-accuracy N 重播人工標記的分級案例。compare FILE 比較同一批任務的品質、耗時、費用及覆蓋率。recommend-policy --days 30 --min-samples 10 僅使用可確認實際模型與強度的結果。建議先以配對樣本驗證，經授權再預覽設定變更。不以觀察成功率宣稱因果關係。
 
 用同一任務與驗收規格比較兩種策略時，各用獨立的計畫 ID。完成外部驗收才使用 verify ID --passed 或 --failed，並提供 --verifier 規格版本。compare FILE --from-plans 接收 id、baseline 計畫 ID、candidate 計畫 ID 的陣列。執行成功不能直接登記為驗收通過。費用未知時保留缺值，具明確門檻時可加 --min-pairs 和 --max-regressions。
+
+要測試增加測試 Agent 的效果，可先用 trial create TASK --case ID --repo DIR --verifier FILE 建立兩組計畫。確認各組從同一提交、使用相同任務及驗收規格。用 trial 回傳的 verifier 指紋登記各組驗收。使用 compare MANIFEST --from-plans 評估，保存樣本數和費用覆蓋率。

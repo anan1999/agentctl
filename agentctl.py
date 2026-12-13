@@ -18,6 +18,7 @@ import tracking
 import runner
 import evaluation
 import evidence
+import trials
 from agentctl_data import __version__
 
 DEFAULT = Path(__file__).with_name("agentctl_data") / "defaults.json"
@@ -108,7 +109,7 @@ def read_costs(args, models):
     return costs
 
 
-def make_plan(args, cfg):
+def make_plan(args, cfg, paired_trial=False):
     require(args.task.strip() and (args.files is None or args.files >= 0), "請提供任務與有效檔案數")
     detected, reasons = classify(args.task, args.files, args.modules, args.dependencies)
     level = args.level or detected
@@ -117,6 +118,13 @@ def make_plan(args, cfg):
     require("lead" not in cfg["roles"], "請先用 roles remove lead 移除與主代理重名的角色")
     costs = read_costs(args, models)
     group = cfg["levels"][level]
+    if paired_trial:
+        selected = {}
+        for role in ("implementer", "tester", "reviewer"):
+            fallback = "complex" if role == "tester" else "standard"
+            selected[role] = group.get(role) or cfg["levels"][fallback].get(role)
+            require(selected[role], f"目前設定缺少試驗所需角色 {role}")
+        group = selected
     skills = []
     if args.skills:
         catalog = (json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
@@ -159,6 +167,8 @@ def execute(args):
     home, cmd = args.home, args.command
     if cmd in ("record", "stats"):
         return tracking.run(args)
+    if cmd == "trial" and args.action == "show":
+        return trials.show(args)
     if cmd == "verify":
         return evidence.run(args)
     if cmd == "run":
@@ -170,6 +180,13 @@ def execute(args):
     require(isinstance(state, dict) and isinstance(state.get("history"), list), "管理紀錄損壞")
     cfg = state.get("active")
     validate(cfg)
+    if cmd == "trial":
+        candidate = make_plan(args, cfg, paired_trial=True)
+        baseline = deepcopy(candidate)
+        baseline["agents"] = [a for a in baseline["agents"] if a["role"] != "tester"]
+        implementation, review = baseline["agents"]
+        review["phase"] = implementation["phase"] + 1
+        return trials.create(args, baseline, candidate)
     if cmd == "recommend-policy":
         return evaluation.run(args, cfg["levels"])
     if cmd == "roles" and args.action == "list":
@@ -229,6 +246,7 @@ def main():
     runner.add_commands(sub)
     evaluation.add_commands(sub)
     evidence.add_commands(sub)
+    trials.add_commands(sub)
     sub.add_parser("models").add_argument("action", choices=["list"])
     roles = sub.add_parser("roles").add_subparsers(dest="action", required=True)
     roles.add_parser("list")

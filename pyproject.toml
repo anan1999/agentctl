@@ -18,7 +18,7 @@ agentctl = "agentctl:main"
 
 [tool.setuptools]
 packages = ["agentctl_data"]
-py-modules = ["agentctl", "evaluation", "evidence", "routing", "runner", "skill_catalog", "tracking"]
+py-modules = ["agentctl", "evaluation", "evidence", "routing", "runner", "skill_catalog", "tracking", "trials"]
 
 [tool.setuptools.package-data]
 agentctl_data = ["defaults.json"]

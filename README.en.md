@@ -28,4 +28,6 @@ The adapter controls the permissions, workspace isolation, model calls, and arti
 
 To compare saved plans, record an external acceptance result for each with `agentctl verify ID --passed --verifier tests-v1` or `--failed`. Create a manifest such as `[{"id":"case-01","baseline":"BASELINE_ID","candidate":"CANDIDATE_ID"}]`, then run `agentctl compare manifest.json --from-plans --min-pairs 1 --max-regressions 0`. Use the same task, initial state, and verifier for both strategies. Wall time is available for new adapter runs. Report optional costs in a common unit.
 
+Use `agentctl trial create "Fix CSV totals" --case csv-01 --repo . --verifier tests/verify.py` to create matched plans and a manifest. Start from a clean Git worktree. The candidate adds a tester to the same implementer and reviewer settings as the baseline. Use separate workspaces at the returned commit and the same frozen verifier. Record each result using the trial's verifier fingerprint.
+
 See the [Traditional Chinese guide](README.md) for Codex setup and skillctl integration.

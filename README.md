@@ -131,6 +131,17 @@ agentctl compare pair-manifest.json --from-plans --min-pairs 1 --max-regressions
 
 `--min-pairs` 和 `--max-regressions` 是可選的發布門檻。regression 指基準通過而候選未通過，其他案例的改善不會抵銷這個計數。門檻未達時仍輸出結果並回傳非零退出碼。上例刻意用失敗結果展示門檻攔截。
 
+## 用 trial 建立兩組可比較的計畫
+
+```sh
+agentctl trial create "修正 CSV 加總" --case csv-sum-01 --level standard --repo . --verifier tests/verify.py
+agentctl trial show TRIAL_ID
+```
+
+`--repo` 需指向乾淨的 Git 工作樹根目錄。`--verifier` 指向已凍結的驗收腳本或驗收規格。指令記下 Git 提交和該檔案的 SHA-256 指紋，建立基準組及候選組的計畫與配對清單。兩組採用相同的 implementer 和 reviewer 設定，候選組多一位 tester。兩組均分配實作角色，可由同一種模型及強度分別執行。
+
+在各自的工作目錄從同一提交開始，用同一份任務與驗收規格完成兩組執行。trial 不建立工作目錄、不發派 Agent，也不執行驗收腳本。若驗收工具另需資料或依賴，可把它們的雜湊加入單一規格檔並傳入該檔。完成外部驗收後執行 `verify PLAN_ID --passed --verifier-file FILE` 或 `--failed`，讓工具用同一檔案重新比對指紋。也可用 `--verifier HASH` 提供試驗回傳的指紋。最後以 `compare MANIFEST --from-plans` 評估兩組結果。多份試驗清單可用 `--include OTHER_MANIFEST` 併入同一次比較，各案例 ID 必須唯一。核對起始資料和驗收腳本仍與登記時一致。
+
 ## 驗證
 
 `python -B -X utf8 -m unittest -v` 使用隔離的暫存設定。若異常中止留下 policy.lock 或 plans/ID.lock，或前次程序殘留的 running，先確認沒有寫入程序再移除對應的空鎖目錄。逾時只約束直接啟動的 adapter 程序，衍生程序由 adapter 負責清理。已有紀錄的計畫請依實際結果補登，或另建計畫重跑。

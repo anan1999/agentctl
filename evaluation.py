@@ -19,6 +19,8 @@ def add_commands(sub):
     comparison = sub.add_parser("compare", help="比較同一批任務的兩種派工策略")
     comparison.add_argument("file", type=Path)
     comparison.add_argument("--from-plans", action="store_true", help="從已獨立驗收的計畫讀取結果")
+    comparison.add_argument("--include", action="append", default=[], type=Path, metavar="FILE",
+                            help="併入另一份計畫配對清單，可重複指定")
 
     comparison.add_argument("--min-pairs", type=int, help="所需配對案例下限")
     comparison.add_argument("--max-regressions", type=int, help="基準通過但候選失敗的案例上限")
@@ -180,9 +182,11 @@ def run(args, policy=None):
         return _benchmark(args)
     if args.command == "compare":
         if args.from_plans:
-            pairs, unit = evidence.load_pairs(args.file, args.home)
+            pairs, unit = evidence.load_pairs(args.file, args.home, args.include)
             result = dict(_aggregate_pairs(pairs), cost_unit=unit)
         else:
+            if args.include:
+                raise ValueError("--include 需要 --from-plans")
             result = _compare(args.file)
         if args.min_pairs is not None or args.max_regressions is not None:
             if (args.min_pairs is not None and args.min_pairs < 1 or
