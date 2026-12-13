@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agentctl 分工管理"
+  short_description: "依任務風險、模型支援與可用名額規劃開發分工，管理角色設定及回復"
+  default_prompt: "使用 $agentctl-manager 規劃這次開發的分工並核對可用模型。"
