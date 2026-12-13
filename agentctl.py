@@ -1,5 +1,8 @@
 """Offline Codex team planner. No network, process execution or model calls."""
 import argparse
+from copy import deepcopy
+from datetime import datetime, timezone
+import math
 import hashlib
 import json
 import os
@@ -9,11 +12,13 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from routing import classify, select_model
+from routing import classify, select_model, EFFORT_ORDER
+from skill_catalog import recommend
+import tracking
 
 DEFAULT = Path(__file__).with_name("defaults.json")
 LEVELS = ("simple", "standard", "complex", "critical")
-EFFORTS = "low medium high xhigh max ultra persistent".split()
+EFFORTS = EFFORT_ORDER
 
 
 def read(path):
@@ -55,31 +60,77 @@ def validate(cfg):
     require(isinstance(roles, dict) and all(identifier(k) and isinstance(v, str)
             and v.strip() for k, v in roles.items()), "角色格式錯誤")
     for name, group in levels.items():
-        require(isinstance(group, dict) and "reviewer" in group and len(group) <= 3,
-                f"{name} 需要 reviewer，每組最多三名子代理")
+        require(isinstance(group, dict) and "reviewer" in group and len(group) <= 12,
+                f"{name} 需要 reviewer，每組最多十二名子代理")
         for role, pair in group.items():
             require(role in roles and isinstance(pair, list) and len(pair) == 2
                     and identifier(pair[0]) and pair[1] in cfg["models"].get(pair[0], []),
                     f"{name}/{role} 模型或強度無效")
 
 
+def change_roles(args, cfg):
+    new = deepcopy(cfg)
+    roles, levels = new["roles"], new["levels"]
+    name = args.name
+    require(identifier(name) and (args.action == "remove" or name != "lead"), "無效或保留的角色名稱")
+    if args.action == "remove":
+        require(name in roles and name != "reviewer", "角色不存在或不可移除")
+        if args.level:
+            require(name in levels[args.level], "該難度沒有此角色")
+            del levels[args.level][name]
+        else:
+            del roles[name]
+            for group in levels.values():
+                group.pop(name, None)
+    else:
+        roles[name] = args.description
+        if args.level:
+            require(args.model and args.effort, "分配角色需同時指定模型及強度")
+            levels[args.level][name] = [args.model, args.effort]
+        else:
+            require(not args.model and not args.effort, "指定模型時也需指定難度")
+    return new
+
+
+def read_costs(args, models):
+    if args.strategy == "balanced":
+        require(not args.costs, "使用價格表時請指定 --strategy economy")
+        return None
+    require(args.costs, "economy 需要 --costs 相對成本表")
+    costs = read(args.costs)
+    require(isinstance(costs, dict) and all(
+        type(costs.get(m)) in (float, int) and 0 <= costs[m] < math.inf
+        for m in models), "請為每個可用模型提供非負有限數值")
+    return costs
+
+
 def make_plan(args, cfg):
     require(args.task.strip() and (args.files is None or args.files >= 0), "請提供任務與有效檔案數")
-    detected, reasons = classify(args.task, args.files)
+    detected, reasons = classify(args.task, args.files, args.modules, args.dependencies)
     level = args.level or detected
     models = read(args.models) if args.models else cfg["models"]
     check_models(models)
+    require("lead" not in cfg["roles"], "請先用 roles remove lead 移除與主代理重名的角色")
+    costs = read_costs(args, models)
     group = cfg["levels"][level]
+    skills = []
+    if args.skills:
+        catalog = (json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+                   if str(args.skills) == "-" else read(args.skills))
+        skills = recommend(args.task, catalog, group)
     agents = []
     for role in [r for r in group if r != "reviewer"] + ["reviewer"]:
         pair = group[role]
-        model, effort = select_model(*pair, models)
+        model, effort = select_model(*pair, models, costs)
+        reduced = EFFORTS.index(effort) < EFFORTS.index(pair[1])
+        require(not (reduced and args.strict), "沒有足夠思考強度的可用模型")
         phase = (agents[-1]["phase"] + 1 if role == "reviewer" and agents
                  else 1 + len(agents) // args.slots)
         agents.append(dict(role=role, model=model, effort=effort, phase=phase,
-                           preferred=pair, fallback=[model, effort] != pair,
+                           preferred=pair, downgraded=reduced, fallback=[model, effort] != pair,
                            responsibility=cfg["roles"][role]))
     return dict(level=level, detected=detected, reasons=reasons, override=bool(args.level),
+                strategy=args.strategy, skills=skills,
                 model_source="provided" if args.models else "defaults/config",
                 status="planned", lead="主代理負責架構、分派、整合及驗收，未分派的工作由主代理執行",
                 agents=agents)
@@ -102,20 +153,28 @@ def run(args):
 
 def execute(args):
     home, cmd = args.home, args.command
+    if cmd in ("record", "stats"):
+        return tracking.run(args)
     path = home / "policy.json"
     state = read(path) if path.exists() else {"active":read(DEFAULT), "history":[]}
     require(isinstance(state, dict) and isinstance(state.get("history"), list), "管理紀錄損壞")
     cfg = state.get("active")
     validate(cfg)
+    if cmd == "roles" and args.action == "list":
+        return cfg["roles"]
+    if cmd == "models":
+        return cfg["models"]
     if cmd == "list":
         return cfg
     if cmd == "doctor":
+        require("lead" not in cfg["roles"], "請先用 roles remove lead 移除與主代理重名的角色")
         for old in state["history"]:
             validate(old)
         return dict(ok=True, home=str(home), rollback_depth=len(state["history"]))
     if cmd == "plan":
         plan = make_plan(args, cfg)
         if args.save:
+            plan["created_at"] = datetime.now(timezone.utc).isoformat()
             plan["id"] = uuid4().hex
             write(home / "plans" / (plan["id"] + ".json"), plan)
         return plan
@@ -128,9 +187,14 @@ def execute(args):
         require(history, "無可回復版本")
         new, previous = history[-1], history[:-1]
     else:
-        new, previous = read(args.file), (history + [cfg])[-20:]
+        new = change_roles(args, cfg) if cmd == "roles" else read(args.file)
+        previous = (history + [cfg])[-20:]
     validate(new)
-    require(new != cfg or cmd == "rollback", "設定沒有變動")
+    require("lead" not in new["roles"], "lead 保留給主代理")
+    # Role order determines the phase when slots are limited.
+    reordered = any([k for k in cfg["levels"][level] if k != "reviewer"] !=
+                    [k for k in new["levels"][level] if k != "reviewer"] for level in LEVELS)
+    require(new != cfg or reordered or cmd == "rollback", "設定沒有變動")
     token = hashlib.sha256(json.dumps([cmd, state, new]).encode()).hexdigest()[:16]
     if args.apply is None:
         return dict(status="preview", token=token, before=cfg, after=new)
@@ -145,15 +209,35 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=Path.home()/".config"/"agentctl")
     parser.add_argument("--json", action="store_true", help="compact JSON")
+    parser.add_argument("--version", action="version", version="agentctl 0.2.0")
     sub = parser.add_subparsers(dest="command", required=True)
     for cmd in ("list", "doctor", "history"):
         sub.add_parser(cmd)
+    tracking.add_commands(sub)
+    sub.add_parser("models").add_argument("action", choices=["list"])
+    roles = sub.add_parser("roles").add_subparsers(dest="action", required=True)
+    roles.add_parser("list")
+    for action in ("set", "remove"):
+        role = roles.add_parser(action)
+        role.add_argument("name")
+        role.add_argument("--apply", metavar="TOKEN")
+        role.add_argument("--level", choices=LEVELS)
+        if action == "set":
+            role.add_argument("description")
+            role.add_argument("--model")
+            role.add_argument("--effort", choices=EFFORTS)
     plan = sub.add_parser("plan")
     plan.add_argument("task")
     plan.add_argument("--level", choices=LEVELS)
     plan.add_argument("--files", type=int)
     plan.add_argument("--slots", type=int, choices=(1,2,3), default=3)
     plan.add_argument("--models", type=Path)
+    plan.add_argument("--modules", type=int, default=1)
+    plan.add_argument("--dependencies", type=int, default=0)
+    plan.add_argument("--skills", type=Path, help="skillctl list JSON file, or - for stdin")
+    plan.add_argument("--strategy", choices=["balanced","economy"], default="balanced")
+    plan.add_argument("--costs", type=Path)
+    plan.add_argument("--strict", action="store_true", help="reject lower reasoning effort")
     plan.add_argument("--save", action="store_true")
     for cmd in ("configure", "rollback"):
         item = sub.add_parser(cmd)

@@ -53,6 +53,12 @@ _CRITICAL = (
 
 _COMPLEX = (
     (
+        "涉及多代理系統設計或協調",
+        re.compile(r"(?:開發|設計|建置|實作|打造|重構|建立).{0,30}多\s*(?:代理|智能體|agents?)", re.I),
+        _terms(r"(?:build|create|implement|design|develop|refactor)\b.{0,40}multi[- ]?agents?"
+               r"|multi[- ]?agents?\b.{0,32}(?:development|design|implementation)"),
+    ),
+    (
         "涉及架構調整或跨模組變更",
         re.compile(
             r"架構(?:設計|調整|重構)|(?:重新設計|重構|重寫)(?:整個|多個|核心|系統|架構)|跨(?:模組|服務|系統)|分散式系統"
@@ -90,16 +96,22 @@ def _matching_reasons(task: str, rules: tuple) -> list[str]:
     return [reason for reason, chinese, english in rules if chinese.search(task) or english.search(task)]
 
 
-def classify(task: str, files: int | None = None) -> tuple[str, list[str]]:
+def classify(task: str, files: int | None = None, modules: int = 1, dependencies: int = 0) -> tuple[str, list[str]]:
     """Return a task's risk and complexity tier with Chinese reasons."""
     if files is not None and files < 0:
         raise ValueError("檔案數不可為負數")
 
+    if modules < 1 or dependencies < 0:
+        raise ValueError("模組數至少為一，相依項數不可為負數")
     reasons = _matching_reasons(task, _CRITICAL)
     if reasons:
         return "critical", reasons
 
     reasons = _matching_reasons(task, _COMPLEX)
+    if modules >= 3 or (modules > 1 and dependencies):
+        reasons.append(f"變更橫跨 {modules} 個模組，涉及 {dependencies} 個相依項")
+    elif dependencies >= 3:
+        reasons.append(f"需協調 {dependencies} 個相依項")
     if files is not None and files >= 6:
         reasons.append(f"涉及 {files} 個檔案，變更範圍較大")
     if reasons:
@@ -107,27 +119,30 @@ def classify(task: str, files: int | None = None) -> tuple[str, list[str]]:
 
     simple = _SIMPLE_ZH.search(task) or _SIMPLE_EN.search(task)
     mixed = _MIXED_ZH.search(task) or _MIXED_EN.search(task)
-    if simple and not mixed and (files is None or files <= 2):
+    if simple and not mixed and modules == 1 and not dependencies and (files is None or files <= 2):
         return "simple", ["工作描述符合範圍有限的文字、格式或命名修改"]
 
     return "standard", ["工作範圍需要一般程度的分析與驗證"]
 
 
-_EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 
 
-def select_model(preferred: str, effort: str, available: dict[str, list[str]]) -> tuple[str, str]:
+def select_model(preferred: str, effort: str, available: dict[str, list[str]],
+                 costs: dict[str, float] | None = None) -> tuple[str, str]:
     """Prefer exact effort, then higher effort, then the highest available lower effort."""
     models = [preferred] if preferred in available else []
     models.extend(model for model in available if model != preferred)
+    if costs is not None:
+        models.sort(key=costs.__getitem__)
     for model in models:
         if effort in available[model]:
             return model, effort
 
-    if effort in _EFFORT_ORDER:
-        rank = _EFFORT_ORDER.index(effort)
-        stronger = _EFFORT_ORDER[rank + 1:]
-        weaker = _EFFORT_ORDER[:rank][::-1]
+    if effort in EFFORT_ORDER:
+        rank = EFFORT_ORDER.index(effort)
+        stronger = EFFORT_ORDER[rank + 1:]
+        weaker = EFFORT_ORDER[:rank][::-1]
         for candidate in stronger + weaker:
             for model in models:
                 if candidate in available[model]:

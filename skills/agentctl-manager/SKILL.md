@@ -1,18 +1,22 @@
 ---
 name: agentctl-manager
-description: 開發前規劃多代理分工，依難度選擇子代理模型與思考強度，或查詢、修改及回復 agentctl 角色設定。一般問答及已分派的子任務不啟動新團隊。
+description: 開發前規劃多代理分工，依難度、可用模型與技能分派，記錄實際執行結果，管理或回復 agentctl 角色設定。一般問答及已分派的子任務不啟動新團隊。
 ---
 
-# 開發分工
+# 開發分工與驗收
 
-主代理先確認使用者範圍、既有技能與腳本、可動用的子代理名額。用 list_agent_models 核對本次可用模型及強度。以不含機密的任務摘要執行，已知檔數可加 --files N。
+主代理先核對使用者範圍、既有腳本、可用子代理名額與 list_agent_models。使用目前專案的 agentctl.py 或本機安裝位置。以下是 PowerShell 範例，在其他環境替換路徑。摘要不放機密。
 
-    python -B -X utf8 "$HOME/Documents/ChatGPT/agentctl/agentctl.py" plan "任務摘要" --slots 3 --save
+    $ctl = "$HOME/Documents/ChatGPT/agentctl/agentctl.py"
+    $mgr = "$HOME/.codex/skills/skillctl-manager/scripts/manage.py"
+    python -B -X utf8 $mgr list --target Codex | python -B -X utf8 $ctl plan "任務摘要" --skills - --slots 3 --save
 
---slots 填 1 到 3 個子代理名額。預設模型是本機設定。若與環境不符，把可用清單寫入暫存 JSON（模型名稱對應支援強度陣列），加 --models 路徑 重算。核對 fallback，說明替代或降級。若無法指定模型則沿用環境預設並說明。缺工具或無名額時說明限制，按相同責任手動規劃。
+無 skillctl 時略過管線及 --skills。技能建議只供比對，按管理狀態及適用範圍核實後才讀取。已知變更範圍可加 --files、--modules、--dependencies。--slots 填 1 至 3。若預設模型與本次可用能力不符，先用暫存 JSON 將可用模型名稱對應至強度陣列，加 --models 路徑。核對 fallback 和 downgraded，說明替代或降級。若不能接受降級用 --strict。沒有可用模型或工具時說明限制並手動規劃。
 
-分類僅供輔助。依實際風險、相依性與使用者要求，用 --level simple、standard、complex 或 critical 修正並說明。先簡述分工、模型與強度，將各角色對應到具體檔案和驗收條件。主代理負責未分派工作，小改動親自實作後交 reviewer。僅規劃的要求到此為止。
+依風險核對分級，必要時用 --level simple、standard、complex 或 critical 修正並說明。先簡述角色、模型與強度，指定各自檔案和驗收條件。主代理承接其餘工作。只要求規劃時停在此處。
 
-執行開發時依 phase 先後呼叫 spawn_agent，指定 model、reasoning_effort 和 fork_turns="none"，只傳必要背景、權限邊界與檔案，子代理不再分派。同階段無相依性才並行。等變更完成後才交獨立唯讀審查。名額不足時重用合適代理或由主代理接手，保留獨立檢查。主代理整合並重跑驗收。區分已規劃、已啟動及已驗證，計畫不授予部署或提交權限。
+依 phase 分派，使用 spawn_agent，指定 model、reasoning_effort 和 fork_turns="none"，只傳必要背景與權限邊界，子代理不再分派。同階段沒有相依時才並行。實作結束後交獨立唯讀審查，主代理整合並重跑驗收。名額不足時重用合適代理或主代理接手。計畫不授予部署或提交權限。
 
-管理時以 list 查看設定，doctor 檢查結構，history 查最近 20 筆已保存計畫。修改前將 list 匯出為 UTF-8 JSON，編輯副本後用 configure FILE 預覽，回復用 rollback 預覽。確認符合要求才以同一命令加 --apply TOKEN 套用，再執行 doctor 和代表性 plan。不要把計畫當成模型使用量或執行成功紀錄。
+記下 --save 的 id。只有確認啟動後才以 record ID ROLE running --model MODEL --effort EFFORT 記錄，不確定的選項省略。依實際結果執行 record ID ROLE succeeded 或 failed。未啟動而確定略過的角色用 skipped。前階段全數結束才記錄下一階段。stats --days 30 僅統計已回報的狀態，不推算用量或費用。記錄失敗時回報缺口，不補造結果。
+
+用 roles list、models list、list 查看角色、模型、完整設定。roles set、roles remove、configure FILE 或 rollback 先預覽，再於授權範圍內用同一命令加 --apply TOKEN，並用 doctor 和代表性 plan 核對。history 顯示最近更新的 20 份計畫。

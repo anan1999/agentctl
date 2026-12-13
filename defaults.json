@@ -5,6 +5,12 @@
     "gpt-6.3-astra": ["low","medium","high","xhigh","max","ultra","persistent"]
   },
   "roles": {
+    "architect": "設計模組界面、資料流與相依邊界，列出取捨",
+    "planner": "分解任務，指出執行順序、相依關係與驗收條件",
+    "researcher": "查核一手資料並附證據與限制",
+    "debugger": "重現失敗、定位根因並提供最小修正建議",
+    "documentation": "更新使用說明，逐一驗證操作範例",
+    "release-manager": "核對版本、測試與發行清單，發布前檢查授權",
     "implementer": "只修改指派的實作檔，回報變更、限制和自測結果",
     "tester": "只修改指派的測試檔，涵蓋失敗案例並提供重現指令",
     "reviewer": "唯讀獨立審查完成的差異與測試，依嚴重度列出可重現問題"
