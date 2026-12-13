@@ -12,7 +12,7 @@ _CRITICAL = (
     (
         "涉及正式環境或上線操作",
         re.compile(
-            r"部署(?:到|至)?(?:正式|生產)環境|(?:正式|生產)環境(?:部署|回滾|(?:資料庫|資料|結構)?遷移)"
+            r"部署(?:到|至)?(?:正式|生產)環境|(?:正式|生產)環境(?:部署|回滾|回復|還原|(?:資料庫|資料|結構)?遷移)"
             r"|發布至正式環境|上線部署"
         ),
         _terms(
@@ -23,7 +23,7 @@ _CRITICAL = (
     (
         "涉及不可逆的資料或版本操作",
         re.compile(
-            r"永久刪除|清空資料庫|刪庫|刪除(?:(?:正式|生產)(?:環境)?)?資料(?:庫)?|強制推送"
+            r"永久刪除|清空(?:資料庫|資料表)|清除正式環境備份|刪庫|刪除(?:(?:正式|生產)(?:環境)?)?資料(?:庫)?|強制推送"
             r"|不可逆|匯出個資|格式化(?:硬碟|磁碟|磁區)"
         ),
         _terms(
@@ -33,12 +33,12 @@ _CRITICAL = (
     ),
     (
         "涉及安全、憑證或存取權限",
-        re.compile(r"資安漏洞|安全漏洞|權限繞過|修改權限|撤銷權限|憑證外洩|金鑰洩漏|輪替金鑰|重設密碼|停用驗證"),
+        re.compile(r"資安漏洞|安全漏洞|權限繞過|修改權限|撤銷權限|憑證外洩|金鑰洩漏|輪替金鑰|重設密碼|停用(?:雙因素|多因素)?驗證"),
         _terms(
             r"security\s+vulnerabilit(?:y|ies)|authentication\s+bypass|privilege\s+escalation"
             r"|(?:grant|revoke)\s+(?:admin|root|production|privileged)"
             r"|(?:rotate|revoke|leak|expose)\s+(?:(?:an?|the)\s+)?(?:api[- ]keys?|secrets?|credentials?)"
-            r"|reset\s+(?:the\s+)?password"
+            r"|reset\s+(?:the\s+)?password|disable\s+(?:mfa|2fa|multi[- ]factor authentication)"
         ),
     ),
     (
@@ -61,11 +61,11 @@ _COMPLEX = (
     (
         "涉及架構調整或跨模組變更",
         re.compile(
-            r"架構(?:設計|調整|重構)|(?:重新設計|重構|重寫)(?:整個|多個|核心|系統|架構)|跨(?:模組|服務|系統)|分散式系統"
+            r"架構(?:設計|調整|重構)|(?:重新設計|重構|重寫)(?:整個|多個|核心|系統|架構)|跨(?:模組|服務|系統)|分散式系統|拆分(?:單體|核心)服務"
         ),
         _terms(
             r"architectural\s+(?:change|refactor|redesign)|(?:system|architecture)\s+(?:design|redesign)"
-            r"|(?:cross|multi)[- ](?:module|service|system)s?|distributed\s+systems?"
+            r"|split\s+(?:a\s+|the\s+)?monolith|(?:cross|multi)[- ](?:module|service|system)s?|distributed\s+systems?"
             r"|(?:rewrite|redesign)\s+(?:the\s+)?(?:entire|whole|core|system|architecture)"
         ),
     ),

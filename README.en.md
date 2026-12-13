@@ -1,0 +1,29 @@
+# agentctl
+
+Plan coding-agent teams, dispatch them through a local adapter, and evaluate recorded outcomes. Requires Python 3.10 or newer and uses the standard library at runtime.
+
+## Install and plan
+
+```sh
+git clone https://github.com/anan1999/agentctl.git
+cd agentctl
+python -m pip install .
+agentctl doctor
+agentctl plan "Build a multi-agent tool" --modules 3 --slots 2 --save
+```
+
+From a Git reference with packaging metadata, install in an isolated environment with `pipx install git+https://github.com/anan1999/agentctl.git@REF`. Replace REF with a branch, tag, or commit.
+
+The plan lists roles, phases, models, and reasoning settings. The lead agent assigns files and checks the result. Use `--models` to provide the currently supported options and `--strict` to reject an effort downgrade. Inspect and preview role settings with `roles list` and `roles set`.
+
+## Dispatch and evaluate
+
+1. Save a plan and copy its ID. Put the corresponding task in a UTF-8 text file.
+2. Set the adapter JSON field `argv` to an array beginning with a trusted executable's absolute path. For a local demonstration, point a Python interpreter at the [demo adapter](examples/demo_adapter.py).
+3. Preview with `agentctl run --run-id ID --adapter adapter.json`. Add `--task-file task.txt --execute` to launch it.
+4. Inspect results using `agentctl history` and `agentctl stats --days 30`. The adapter receives the task and role on standard input. Its exit code determines the recorded outcome. The adapter can report the actual model and effort by writing a JSON object with `actual_model` and `actual_effort` to the temporary path in `AGENTCTL_RESULT_FILE`. Use `record` instead when a separate harness handles the entire execution.
+5. Run `agentctl benchmark examples/routing-benchmark.json --min-accuracy 1` for a labeled routing check. Use `recommend-policy` to compare observed outcomes after collecting enough records. Use `compare` with paired task results to compare two strategies on the same cases.
+
+The adapter controls the permissions, workspace isolation, model calls, and artifacts. Saved plans omit the original task text. Adapter behavior and retention follow its implementation.
+
+See the [Traditional Chinese guide](README.md) for Codex setup and skillctl integration.

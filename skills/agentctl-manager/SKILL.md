@@ -20,3 +20,8 @@ description: 開發前規劃多代理分工，依難度、可用模型與技能�
 記下 --save 的 id。只有確認啟動後才以 record ID ROLE running --model MODEL --effort EFFORT 記錄，不確定的選項省略。依實際結果執行 record ID ROLE succeeded 或 failed。未啟動而確定略過的角色用 skipped。前階段全數結束才記錄下一階段。stats --days 30 僅統計已回報的狀態，不推算用量或費用。記錄失敗時回報缺口，不補造結果。
 
 用 roles list、models list、list 查看角色、模型、完整設定。roles set、roles remove、configure FILE 或 rollback 先預覽，再於授權範圍內用同一命令加 --apply TOKEN，並用 doctor 和代表性 plan 核對。history 顯示最近更新的 20 份計畫。
+
+
+有明確授權且使用者已提供可信本機 adapter 時，可用 run --run-id ID --adapter PATH 預覽，再加 --task-file PATH --execute 執行。adapter 需自行處理權限、工作目錄與產出。若已透過原生 Codex 工具派工，依實際結果使用 record。
+
+用 benchmark CASES --min-accuracy N 重播人工標記的分級案例。compare FILE 比較同一批任務的品質、耗時、費用及覆蓋率。recommend-policy --days 30 --min-samples 10 僅使用可確認實際模型與強度的結果。建議先以配對樣本驗證，經授權再預覽設定變更。不以觀察成功率宣稱因果關係。

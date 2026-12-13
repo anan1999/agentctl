@@ -1,10 +1,24 @@
-# agentctl 0.2.0
+# agentctl
+
+[English quickstart](README.en.md) · [Changelog](CHANGELOG.md)
 
 Offline team planning and execution records for coding agents. Python 3.10+, standard library only.
 
-用一段任務摘要產生可檢查的角色、模型、思考強度與執行順序。主代理或使用者負責派工和回報。CLI 不會啟動模型、讀取聊天紀錄或自動上傳資料。
+用一段任務摘要產生可檢查的角色、模型、思考強度與執行順序。可由 Codex 主代理派工及回報，也可用明確指定的本機 adapter 執行已保存的計畫。agentctl 本身無模型服務依賴。
 
 ## 快速開始
+
+從包含 `pyproject.toml` 的版本安裝後就能呼叫 `agentctl`。
+
+```sh
+python -m pip install .
+agentctl --version
+agentctl plan "新增 CSV 匯出功能"
+```
+
+包含套件設定的 Git 版本也可用 `pipx install git+https://github.com/anan1999/agentctl.git@REF` 或 `uv tool install git+https://github.com/anan1999/agentctl.git@REF` 安裝。請將 REF 換成實際的分支、標籤或提交。
+
+也可以在 checkout 內直接執行。
 
 ```sh
 git clone https://github.com/anan1999/agentctl.git
@@ -74,6 +88,33 @@ python -B -X utf8 "$HOME/.codex/skills/skillctl-manager/scripts/manage.py" list 
 
 也可傳 --skills FILE。只推薦 current、local-only 且符合明確名稱或 [關鍵字規則](skill_catalog.py) 的技能。只保留名稱、建議角色和匹配方式。角色未排入時交主代理核對。CLI 不會安裝或執行技能。
 
+## 自動執行已保存的計畫
+
+```text
+agentctl run --run-id PLAN_ID --adapter adapter.json
+agentctl run --run-id PLAN_ID --adapter adapter.json --task-file task.txt --execute
+```
+
+將 PLAN_ID 換成 `plan --save` 傳回的 ID。adapter.json 格式為 `{"argv":["/absolute/path/to/python","/absolute/path/to/demo_adapter.py"]}`。Windows 使用絕對的 `.exe` 路徑，在 JSON 內使用正斜線或將反斜線轉義。可先用 [示範 adapter](examples/demo_adapter.py) 試跑，無需模型帳號。
+
+預設只預覽。執行時才讀取 UTF-8 任務檔，透過標準輸入將任務及角色資料提供給每個 adapter。adapter 的退出碼 0 表示成功。adapter 如需產出審查報告或修改檔案，應明確設定各角色的輸出位置、工作目錄與權限。並行修改請由 adapter 分配獨立工作目錄。agentctl 自動執行時以退出碼判定 adapter 結果，每次呼叫會保留本機耗時。確認實際模型與推理強度的 adapter 可將 `{"actual_model":"MODEL","actual_effort":"high"}` 寫到環境變數 `AGENTCTL_RESULT_FILE` 指向的暫存 JSON。內容上限 4096 bytes，缺少或格式錯誤時維持未知。Token 和費用仍需由執行環境或外部驗收提供。
+
+用 `--max-parallel` 控制同一階段的執行數，`--timeout` 控制單一 adapter 程序的秒數。前一階段失敗會略過後續階段。請只執行自己信任的 adapter，因為它會以目前帳號的權限執行。每份計畫只能自動執行一次。重試時建立新計畫以保留原本結果。
+
+## 評估分級與派工策略
+
+```sh
+agentctl benchmark examples/routing-benchmark.json --min-accuracy 1
+agentctl recommend-policy --days 30 --min-samples 10
+agentctl compare examples/paired-results.json
+```
+
+benchmark 讀取人工標記的 JSON 案例，輸出準確率及混淆矩陣。有門檻時未達標會回傳非零退出碼。對你自己的任務，以未參與規則調整的案例驗收。
+
+recommend-policy 在同難度及角色下，對照目前預設與歷史中其他實際模型及強度。每組都須有足夠的終態樣本。成功率是回報結果的觀察值。請再用相同任務、相同驗收方式做配對比較，確認適合你的專案後才預覽調整設定。
+
+compare 比較同一批任務在兩個策略下的外部驗收結果。每筆包含唯一案例 ID、baseline 及 candidate，兩組都需回報 passed。elapsed_ms 和 cost 可省略，平均值只計算兩組都提供該指標的配對。費用請統一幣別或單位。[範例](examples/paired-results.json)是合成測資。
+
 ## 驗證
 
-`python -B -X utf8 -m unittest -v` 使用隔離的暫存設定。若異常中止留下 policy.lock 或 plans/ID.lock，先確認沒有寫入程序再移除對應的空鎖目錄。
+`python -B -X utf8 -m unittest -v` 使用隔離的暫存設定。若異常中止留下 policy.lock 或 plans/ID.lock，或前次程序殘留的 running，先確認沒有寫入程序再移除對應的空鎖目錄。逾時只約束直接啟動的 adapter 程序，衍生程序由 adapter 負責清理。已有紀錄的計畫請依實際結果補登，或另建計畫重跑。

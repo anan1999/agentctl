@@ -1,4 +1,4 @@
-"""Offline Codex team planner. No network, process execution or model calls."""
+"""Plan, run, and evaluate coding-agent teams."""
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -15,8 +15,11 @@ from uuid import uuid4
 from routing import classify, select_model, EFFORT_ORDER
 from skill_catalog import recommend
 import tracking
+import runner
+import evaluation
+from agentctl_data import __version__
 
-DEFAULT = Path(__file__).with_name("defaults.json")
+DEFAULT = Path(__file__).with_name("agentctl_data") / "defaults.json"
 LEVELS = ("simple", "standard", "complex", "critical")
 EFFORTS = EFFORT_ORDER
 
@@ -155,11 +158,17 @@ def execute(args):
     home, cmd = args.home, args.command
     if cmd in ("record", "stats"):
         return tracking.run(args)
+    if cmd == "run":
+        return runner.run(args)
+    if cmd in ("benchmark", "compare"):
+        return evaluation.run(args)
     path = home / "policy.json"
     state = read(path) if path.exists() else {"active":read(DEFAULT), "history":[]}
     require(isinstance(state, dict) and isinstance(state.get("history"), list), "管理紀錄損壞")
     cfg = state.get("active")
     validate(cfg)
+    if cmd == "recommend-policy":
+        return evaluation.run(args, cfg["levels"])
     if cmd == "roles" and args.action == "list":
         return cfg["roles"]
     if cmd == "models":
@@ -209,11 +218,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=Path.home()/".config"/"agentctl")
     parser.add_argument("--json", action="store_true", help="compact JSON")
-    parser.add_argument("--version", action="version", version="agentctl 0.2.0")
+    parser.add_argument("--version", action="version", version=f"agentctl {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     for cmd in ("list", "doctor", "history"):
         sub.add_parser(cmd)
     tracking.add_commands(sub)
+    runner.add_commands(sub)
+    evaluation.add_commands(sub)
     sub.add_parser("models").add_argument("action", choices=["list"])
     roles = sub.add_parser("roles").add_subparsers(dest="action", required=True)
     roles.add_parser("list")
@@ -251,7 +262,8 @@ def main():
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
-    return 0
+    return int((args.command == "run" and result.get("status") == "failed") or
+               (args.command == "benchmark" and result["passed"] is False))
 
 
 if __name__ == "__main__":

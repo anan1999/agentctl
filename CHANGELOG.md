@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.3.0
+
+- Run saved plans through an explicit local adapter, with bounded parallelism, phase ordering and execution records.
+- Replay labeled routing cases with `benchmark`, compare paired task outcomes with `compare`, and review historical outcomes with `recommend-policy`.
+- Install from a checkout with pip or directly from Git with pipx and uv.
+- Verify source and the installed wheel on Linux, Windows and macOS through GitHub Actions.
+
+## 0.2.0
+
+- Added editable role policies, model availability and cost inputs, skill suggestions and execution records.

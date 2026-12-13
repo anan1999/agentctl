@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anan1999-agentctl"
+dynamic = ["version"]
+description = "Local team planning, execution and evaluation for coding agents"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/anan1999/agentctl"
+
+[project.scripts]
+agentctl = "agentctl:main"
+
+[tool.setuptools]
+packages = ["agentctl_data"]
+py-modules = ["agentctl", "evaluation", "routing", "runner", "skill_catalog", "tracking"]
+
+[tool.setuptools.package-data]
+agentctl_data = ["defaults.json"]
+
+[tool.setuptools.dynamic]
+version = {attr = "agentctl_data.__version__"}

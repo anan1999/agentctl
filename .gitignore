@@ -10,3 +10,7 @@ venv/
 
 policy-edit.json
 plans/
+
+build/
+dist/
+*.egg-info/

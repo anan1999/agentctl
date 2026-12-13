@@ -1,0 +1,18 @@
+[
+  {"task":"修正 README 錯字","expected":"simple"},
+  {"task":"Fix a typo in the changelog","expected":"simple"},
+  {"task":"新增 CSV 匯出功能","expected":"standard"},
+  {"task":"Add input validation to one report","expected":"standard"},
+  {"task":"開發一套多 Agent 管理工具","expected":"complex"},
+  {"task":"Design a multiagent tool","expected":"complex"},
+  {"task":"更新報表資料來源","expected":"complex","modules":3},
+  {"task":"替換共用解析器","expected":"complex","modules":2,"dependencies":1},
+  {"task":"正式環境資料庫遷移","expected":"critical"},
+  {"task":"Deploy the service to production","expected":"critical"},
+  {"task":"修正錯字並刪除正式環境資料庫","expected":"critical"},
+  {"task":"Review spreadsheet parsing","expected":"standard"},
+  {"task":"正式環境還原舊版","expected":"critical"},
+  {"task":"清空資料表","expected":"critical"},
+  {"task":"Disable MFA","expected":"critical"},
+  {"task":"Split the monolith into services","expected":"complex"}
+]
