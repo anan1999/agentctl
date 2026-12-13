@@ -206,7 +206,7 @@ class RunnerTests(unittest.TestCase):
         self.adapter_mode("success", environment / "bin" / "python")
         self.assertEqual(self.execute()["status"], "completed")
         record = json.loads((self.calls / "reviewer.started").read_text(encoding="utf-8"))
-        self.assertEqual(Path(record["prefix"]), environment)
+        self.assertTrue(Path(record["prefix"]).samefile(environment))
 
     def test_keeps_only_valid_optional_actual_metadata_and_measured_duration(self):
         self.save_plan(("implementer", 1), ("tester", 1), ("observer", 1), ("reviewer", 2))
