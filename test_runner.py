@@ -154,6 +154,15 @@ class RunnerTests(unittest.TestCase):
             self.assertNotIn("invented-model", content)
             self.assertNotIn(self.literal, content)
 
+    def test_run_wall_time_is_saved_only_after_execution(self):
+        self.save_plan(("reviewer", 1))
+        self.adapter_mode("success")
+        self.assertNotIn("run_elapsed_ms", self.invoke())
+        result = self.execute()
+        self.assertGreaterEqual(result["run_elapsed_ms"], result["agents"][0]["elapsed_ms"])
+        plan = json.loads((self.home / "plans" / f"{result['id']}.json").read_text(encoding="utf-8"))
+        self.assertEqual(plan["run_elapsed_ms"], result["run_elapsed_ms"])
+
     def test_failed_role_is_recorded_and_later_phases_are_skipped(self):
         self.save_plan(("implementer", 1), ("tester", 1), ("observer", 2), ("reviewer", 3))
         self.adapter_mode("fail")

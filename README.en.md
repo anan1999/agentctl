@@ -26,4 +26,6 @@ The plan lists roles, phases, models, and reasoning settings. The lead agent ass
 
 The adapter controls the permissions, workspace isolation, model calls, and artifacts. Saved plans omit the original task text. Adapter behavior and retention follow its implementation.
 
+To compare saved plans, record an external acceptance result for each with `agentctl verify ID --passed --verifier tests-v1` or `--failed`. Create a manifest such as `[{"id":"case-01","baseline":"BASELINE_ID","candidate":"CANDIDATE_ID"}]`, then run `agentctl compare manifest.json --from-plans --min-pairs 1 --max-regressions 0`. Use the same task, initial state, and verifier for both strategies. Wall time is available for new adapter runs. Report optional costs in a common unit.
+
 See the [Traditional Chinese guide](README.md) for Codex setup and skillctl integration.

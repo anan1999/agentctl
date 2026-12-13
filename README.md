@@ -115,6 +115,22 @@ recommend-policy 在同難度及角色下，對照目前預設與歷史中其他
 
 compare 比較同一批任務在兩個策略下的外部驗收結果。每筆包含唯一案例 ID、baseline 及 candidate，兩組都需回報 passed。elapsed_ms 和 cost 可省略，平均值只計算兩組都提供該指標的配對。費用請統一幣別或單位。[範例](examples/paired-results.json)是合成測資。
 
+### 直接比較已驗收的計畫
+
+兩組策略各自建立並執行一份計畫。確認使用相同任務、相同起始資料及驗收規格，再分別登記驗收結果。用一個穩定的驗收版本識別碼，例如 `report-tests-v1`，辨識結果所依據的規格。
+
+```sh
+agentctl verify BASELINE_ID --passed --verifier report-tests-v1
+agentctl verify CANDIDATE_ID --failed --verifier report-tests-v1
+agentctl compare pair-manifest.json --from-plans --min-pairs 1 --max-regressions 0
+```
+
+把兩個 ID 換成實際的計畫 ID。`pair-manifest.json` 格式為 `[{"id":"case-01","baseline":"BASELINE_ID","candidate":"CANDIDATE_ID"}]`。同一計畫只能出現在清單一次。每組配對必須使用相同的 verifier，驗收結果僅能登記一次。驗收傳回值由你提供，退出碼與 CLI 紀錄無法代替獨立驗收。
+
+新版本的 `run` 記錄從第一階段開始至最後一階段結束的全程耗時，自動保留並行帶來的時間差。若用其他工具執行，或有同口徑的端到端計時，可在 verify 加 `--elapsed-ms N`。費用需用 `--cost N --cost-unit UNIT` 提供，兩邊皆有費用的配對必須使用相同單位。缺少耗時或費用時，對應指標的配對數會減少。
+
+`--min-pairs` 和 `--max-regressions` 是可選的發布門檻。regression 指基準通過而候選未通過，其他案例的改善不會抵銷這個計數。門檻未達時仍輸出結果並回傳非零退出碼。上例刻意用失敗結果展示門檻攔截。
+
 ## 驗證
 
 `python -B -X utf8 -m unittest -v` 使用隔離的暫存設定。若異常中止留下 policy.lock 或 plans/ID.lock，或前次程序殘留的 running，先確認沒有寫入程序再移除對應的空鎖目錄。逾時只約束直接啟動的 adapter 程序，衍生程序由 adapter 負責清理。已有紀錄的計畫請依實際結果補登，或另建計畫重跑。

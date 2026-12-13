@@ -8,6 +8,7 @@ from statistics import mean
 
 from routing import EFFORT_ORDER, classify
 import tracking
+import evidence
 
 
 def add_commands(sub):
@@ -17,6 +18,10 @@ def add_commands(sub):
 
     comparison = sub.add_parser("compare", help="比較同一批任務的兩種派工策略")
     comparison.add_argument("file", type=Path)
+    comparison.add_argument("--from-plans", action="store_true", help="從已獨立驗收的計畫讀取結果")
+
+    comparison.add_argument("--min-pairs", type=int, help="所需配對案例下限")
+    comparison.add_argument("--max-regressions", type=int, help="基準通過但候選失敗的案例上限")
 
     policy = sub.add_parser("recommend-policy", help="依已記錄結果提出政策建議")
     policy.add_argument("--min-samples", type=int, default=10)
@@ -61,10 +66,10 @@ def _benchmark(args):
 
 def _compare(path):
     """Aggregate paired outcomes supplied by an external task verifier."""
-    try:
-        pairs = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        raise ValueError("配對結果檔無法讀取") from None
+    return _aggregate_pairs(evidence.read_comparison_json(path))
+
+
+def _aggregate_pairs(pairs):
     if not isinstance(pairs, list) or not pairs:
         raise ValueError("配對結果須為非空陣列")
     seen = set()
@@ -174,7 +179,22 @@ def run(args, policy=None):
     if args.command == "benchmark":
         return _benchmark(args)
     if args.command == "compare":
-        return _compare(args.file)
+        if args.from_plans:
+            pairs, unit = evidence.load_pairs(args.file, args.home)
+            result = dict(_aggregate_pairs(pairs), cost_unit=unit)
+        else:
+            result = _compare(args.file)
+        if args.min_pairs is not None or args.max_regressions is not None:
+            if (args.min_pairs is not None and args.min_pairs < 1 or
+                    args.max_regressions is not None and args.max_regressions < 0):
+                raise ValueError("配對數下限須為正整數，退步數上限不可為負")
+            checks = {}
+            if args.min_pairs is not None:
+                checks["min_pairs"] = result["pairs"] >= args.min_pairs
+            if args.max_regressions is not None:
+                checks["max_regressions"] = result["paired_counts"]["baseline_only_pass"] <= args.max_regressions
+            result["gate"] = dict(passed=all(checks.values()), checks=checks)
+        return result
     if args.command == "recommend-policy":
         return _recommend(args, policy)
     raise ValueError("未知的評估命令")

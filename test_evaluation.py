@@ -49,6 +49,18 @@ class EvaluationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluation.run(args)
 
+    def test_regression_gate_is_not_offset_by_other_improvements(self):
+        path = self.home / "rows.json"
+        rows = [{"id":str(i), "baseline":{"passed":i == 0},
+                 "candidate":{"passed":i != 0}} for i in range(3)]
+        path.write_text(json.dumps(rows), encoding="utf8")
+        args = self.parser.parse_args(["compare", str(path), "--min-pairs", "3",
+                                       "--max-regressions", "0"])
+        summary = evaluation.run(args)
+        self.assertEqual(summary["passed"], {"baseline":1, "candidate":2})
+        self.assertEqual(summary["gate"], {"passed":False,
+                                          "checks":{"min_pairs":True,"max_regressions":False}})
+
     def test_recommendation_uses_current_policy_and_observed_outcomes(self):
         for i, (model, status) in enumerate([
             ("current", "failed"), ("current", "succeeded"),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Record external acceptance results separately from adapter exit status.
+- Compare verified plans with wall time, aligned costs, and optional sample and regression gates.
+
 ## 0.3.0
 
 - Run saved plans through an explicit local adapter, with bounded parallelism, phase ordering and execution records.

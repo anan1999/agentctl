@@ -195,6 +195,7 @@ def _run_plan(path, argv, args):
             raise ValueError("此計畫已有執行紀錄，請建立新計畫")
         task = _task(args.task_file)
         agents = sorted(plan["agents"], key=lambda agent: agent["phase"])
+        started = monotonic_ns()
         succeeded = True
         for _, phase in groupby(agents, key=lambda agent: agent["phase"]):
             if succeeded:
@@ -202,6 +203,8 @@ def _run_plan(path, argv, args):
             else:
                 for agent in phase:
                     _transition(path, plan, agent, "skipped", reason="earlier_phase_failed")
+        plan["run_elapsed_ms"] = (monotonic_ns() - started) // 1_000_000
+        tracking._write_plan(path, plan)
         return plan
     finally:
         lock.rmdir()
@@ -227,5 +230,8 @@ def run(args):
         execution = agent.get("execution", {})
         summary.update({field: execution[field] for field in execution_fields if field in execution})
         agents.append(summary)
-    return dict(id=plan["id"], status=plan["status"] if args.execute else "preview",
-                timeout_seconds=args.timeout, max_parallel=args.max_parallel, agents=agents)
+    summary = dict(id=plan["id"], status=plan["status"] if args.execute else "preview",
+                   timeout_seconds=args.timeout, max_parallel=args.max_parallel, agents=agents)
+    if args.execute:
+        summary["run_elapsed_ms"] = plan["run_elapsed_ms"]
+    return summary

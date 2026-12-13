@@ -25,3 +25,5 @@ description: 開發前規劃多代理分工，依難度、可用模型與技能�
 有明確授權且使用者已提供可信本機 adapter 時，可用 run --run-id ID --adapter PATH 預覽，再加 --task-file PATH --execute 執行。adapter 需自行處理權限、工作目錄與產出。若已透過原生 Codex 工具派工，依實際結果使用 record。
 
 用 benchmark CASES --min-accuracy N 重播人工標記的分級案例。compare FILE 比較同一批任務的品質、耗時、費用及覆蓋率。recommend-policy --days 30 --min-samples 10 僅使用可確認實際模型與強度的結果。建議先以配對樣本驗證，經授權再預覽設定變更。不以觀察成功率宣稱因果關係。
+
+用同一任務與驗收規格比較兩種策略時，各用獨立的計畫 ID。完成外部驗收才使用 verify ID --passed 或 --failed，並提供 --verifier 規格版本。compare FILE --from-plans 接收 id、baseline 計畫 ID、candidate 計畫 ID 的陣列。執行成功不能直接登記為驗收通過。費用未知時保留缺值，具明確門檻時可加 --min-pairs 和 --max-regressions。

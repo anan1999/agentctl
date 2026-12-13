@@ -17,6 +17,7 @@ from skill_catalog import recommend
 import tracking
 import runner
 import evaluation
+import evidence
 from agentctl_data import __version__
 
 DEFAULT = Path(__file__).with_name("agentctl_data") / "defaults.json"
@@ -158,6 +159,8 @@ def execute(args):
     home, cmd = args.home, args.command
     if cmd in ("record", "stats"):
         return tracking.run(args)
+    if cmd == "verify":
+        return evidence.run(args)
     if cmd == "run":
         return runner.run(args)
     if cmd in ("benchmark", "compare"):
@@ -225,6 +228,7 @@ def main():
     tracking.add_commands(sub)
     runner.add_commands(sub)
     evaluation.add_commands(sub)
+    evidence.add_commands(sub)
     sub.add_parser("models").add_argument("action", choices=["list"])
     roles = sub.add_parser("roles").add_subparsers(dest="action", required=True)
     roles.add_parser("list")
@@ -263,7 +267,8 @@ def main():
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
     return int((args.command == "run" and result.get("status") == "failed") or
-               (args.command == "benchmark" and result["passed"] is False))
+               (args.command == "benchmark" and result["passed"] is False) or
+               (args.command == "compare" and not result.get("gate", {}).get("passed", True)))
 
 
 if __name__ == "__main__":
