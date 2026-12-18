@@ -21,7 +21,7 @@ def add_commands(sub):
     comparison.add_argument("file", type=Path)
     source = comparison.add_mutually_exclusive_group()
     source.add_argument("--token-lab", action="store_true", help="Compare Codex Token Lab v1 records")
-    for flag in ("task", "baseline", "candidate", "batch"):
+    for flag in ("task", "baseline", "candidate", "batch", "harness-variant"):
         comparison.add_argument("--" + flag, help="Token Lab " + flag)
     source.add_argument("--from-plans", action="store_true", help="從已獨立驗收的計畫讀取結果")
     comparison.add_argument("--include", action="append", default=[], type=Path, metavar="FILE",
@@ -186,7 +186,7 @@ def run(args, policy=None):
     if args.command == "benchmark":
         return _benchmark(args)
     if args.command == "compare":
-        if not args.token_lab and any((args.task, args.baseline, args.candidate, args.batch)):
+        if not args.token_lab and any((args.task, args.baseline, args.candidate, args.batch, args.harness_variant)):
             raise ValueError("Variant selection requires --token-lab")
         if args.token_lab:
             if args.include:

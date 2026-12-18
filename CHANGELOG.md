@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Add [Harness Adapter v1](docs/harness-v1.md) alongside legacy argv-only adapters.
+- Carry the target harness and selected SHA-256 values to each job, verify returned job IDs and keep unknown measurements distinct from zero.
+- Compare two harnesses on a fixed Token Lab variant and exercise the complete offline path in CI.
+
 ## 0.5.0
 
 - Carry skillctl catalog fingerprints through saved plans while retaining legacy planning.

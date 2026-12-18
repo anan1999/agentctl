@@ -1,6 +1,6 @@
 # agentctl
 
-[English quickstart](README.en.md) · [Changelog](CHANGELOG.md) · [三專案離線範例](docs/integration.md)
+[Harness Adapter v1 · 跨工具串接](docs/harness-v1.md) · [English quickstart](README.en.md) · [Changelog](CHANGELOG.md) · [三專案離線範例](docs/integration.md)
 
 agentctl is an offline CLI for planning coding-agent teams and keeping an execution record. Turn a task summary into an inspectable plan with roles, model and reasoning-effort proposals, and a phase order. A lead agent can dispatch the plan and record what ran, or you can execute a saved plan through an explicitly configured local adapter. The planner uses only the Python 3.10+ standard library.
 

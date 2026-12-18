@@ -19,7 +19,7 @@ anan-agentctl = "agentctl:main"
 
 [tool.setuptools]
 packages = ["agentctl_data"]
-py-modules = ["agentctl", "evaluation", "evidence", "routing", "runner", "skill_catalog", "tracking", "trials", "token_lab"]
+py-modules = ["agentctl", "evaluation", "evidence", "routing", "harness_v1", "runner", "skill_catalog", "tracking", "trials", "token_lab"]
 
 [tool.setuptools.package-data]
 agentctl_data = ["defaults.json"]

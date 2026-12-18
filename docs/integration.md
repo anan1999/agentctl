@@ -1,5 +1,7 @@
 # Connect installed skills, plans and benchmark results
 
+For explicit harness bindings and execution evidence, see [Harness Adapter v1](harness-v1.md). The pinned versions below reproduce the original catalog integration.
+
 [繁體中文](#三個專案怎麼一起用) · [Run the example](#run-the-example) · [Compare your results](#compare-your-results)
 
 | Component | Compatible release | Responsibility |

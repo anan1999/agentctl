@@ -14,6 +14,7 @@ from time import monotonic_ns
 
 from routing import EFFORT_ORDER
 import tracking
+import harness_v1 as protocol
 
 
 METADATA_LIMIT = 4_096
@@ -30,30 +31,26 @@ def add_commands(sub):
     run.add_argument("--max-parallel", type=int, choices=(1, 2, 3), default=3)
 
 
-def _adapter_argv(path):
+def _adapter(path):
     try:
-        config = json.loads(path.read_text(encoding="utf-8-sig"))
+        config = protocol.read_json(path)
     except (OSError, ValueError, RecursionError):
         raise ValueError("無法讀取本機介面的 JSON 設定") from None
-    argv = config.get("argv") if isinstance(config, dict) and set(config) == {"argv"} else None
-    if (not isinstance(argv, list) or not argv or any(
-            not isinstance(arg, str) or "\0" in arg for arg in argv)):
-        raise ValueError("本機介面設定需要含字串的 argv 陣列")
+    if isinstance(config, dict) and set(config) == {"argv"}:
+        # Keep legacy wire behavior. Use the same executable checks in both modes.
+        protocol.profile(dict(config, schema="harness.adapter.v1", id="legacy",
+                              capabilities=["execute"], synthetic=False))
+        return config
+    return protocol.profile(config, "execute")
 
-    executable = Path(argv[0])
-    if not executable.is_absolute():
-        raise ValueError("本機介面需要可執行檔的絕對路徑")
-    try:
-        # Windows Store execution aliases are directly launchable even when
-        # their target cannot be resolved by opening the alias.
-        target = executable.resolve()
-    except (OSError, RuntimeError, ValueError):
-        raise ValueError("找不到本機介面的可執行檔") from None
-    windows_batch = os.name == "nt" and {executable.suffix.lower(), target.suffix.lower()} != {".exe"}
-    if not executable.is_file() or not os.access(executable, os.X_OK) or windows_batch:
-        raise ValueError("本機介面需要可執行檔，Windows 需使用 .exe")
-    # Preserve aliases like a virtual environment's Python interpreter.
-    return argv
+
+def _bind(plan, adapter):
+    expected = plan.get("harness")
+    if expected is not None and expected != adapter.get("id"):
+        raise ValueError("Adapter does not match the planned harness")
+    if "id" in adapter:
+        protocol.fingerprints(plan.get("skills", []))
+        plan.update(harness=adapter["id"], synthetic=adapter["synthetic"])
 
 
 def _task(path):
@@ -131,18 +128,34 @@ def _launch(argv, payload, timeout, env):
             process.wait()
 
 
-def _invoke(argv, plan_id, task, agent, timeout):
+def _invoke(adapter, plan_id, task, agent, timeout, skills):
     message = {field: agent[field] for field in ("role", "phase", "model", "effort")}
     message.update(plan_id=plan_id, task=task, responsibility=agent.get("responsibility", ""))
+    if "id" in adapter:
+        message = protocol.job(adapter, "execute", skills=skills, timeout=timeout, **message)
     payload = (json.dumps(message) + "\n").encode("utf-8")
     started = monotonic_ns()
     try:
         with TemporaryDirectory(prefix="agentctl-result-", ignore_cleanup_errors=True) as directory:
             metadata_path = Path(directory).resolve() / "result.json"
             env = {**os.environ, "AGENTCTL_RESULT_FILE": str(metadata_path)}
-            exit_code = _launch(argv, payload, timeout, env)
+            exit_code = _launch(adapter["argv"], payload, timeout, env)
             elapsed_ms = (monotonic_ns() - started) // 1_000_000
-            details = _reported_metadata(metadata_path)
+            if "id" not in adapter:
+                details = _reported_metadata(metadata_path)
+            elif exit_code:
+                details = {}
+            else:
+                try:
+                    report = protocol.result(metadata_path, message, adapter)
+                except (ValueError, OSError, RecursionError):
+                    return "failed", dict(reason="invalid_adapter_result", elapsed_ms=elapsed_ms)
+                details = {"adapter_result": report}
+                for key in ("actual_model", "actual_effort"):
+                    if report[key] is not None:
+                        details[key] = report[key]
+                if report["status"] != "completed":
+                    return "failed", dict(details, reason="adapter_failed", elapsed_ms=elapsed_ms)
     except subprocess.TimeoutExpired:
         return "failed", dict(reason="timeout", elapsed_ms=(monotonic_ns() - started) // 1_000_000)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
@@ -162,7 +175,7 @@ def _transition(path, plan, agent, status, **details):
     tracking._write_plan(path, plan)
 
 
-def _run_phase(path, plan, phase, argv, task, args):
+def _run_phase(path, plan, phase, adapter, task, args):
     succeeded = True
     waiting = iter(phase)
     with ThreadPoolExecutor(max_workers=args.max_parallel) as pool:
@@ -170,7 +183,8 @@ def _run_phase(path, plan, phase, argv, task, args):
         while True:
             for agent in islice(waiting, args.max_parallel - len(running)):
                 _transition(path, plan, agent, "running")
-                future = pool.submit(_invoke, argv, plan["id"], task, agent, args.timeout)
+                future = pool.submit(_invoke, adapter, plan["id"], task, agent, args.timeout,
+                                     plan.get("skills", []))
                 running[future] = agent
             if not running:
                 break
@@ -182,7 +196,7 @@ def _run_phase(path, plan, phase, argv, task, args):
     return succeeded
 
 
-def _run_plan(path, argv, args):
+def _run_plan(path, adapter, args):
     # Share the record command's per-plan lock across the entire adapter run.
     lock = path.with_suffix(".lock")
     try:
@@ -193,13 +207,14 @@ def _run_plan(path, argv, args):
         plan = _read_plan(path)
         if any(tracking._status(agent) != "planned" for agent in plan["agents"]):
             raise ValueError("此計畫已有執行紀錄，請建立新計畫")
+        _bind(plan, adapter)
         task = _task(args.task_file)
         agents = sorted(plan["agents"], key=lambda agent: agent["phase"])
         started = monotonic_ns()
         succeeded = True
         for _, phase in groupby(agents, key=lambda agent: agent["phase"]):
             if succeeded:
-                succeeded = _run_phase(path, plan, phase, argv, task, args)
+                succeeded = _run_phase(path, plan, phase, adapter, task, args)
             else:
                 for agent in phase:
                     _transition(path, plan, agent, "skipped", reason="earlier_phase_failed")
@@ -218,12 +233,14 @@ def run(args):
     path = args.home / "plans" / f"{args.plan_id}.json"
     if not path.is_file():
         raise ValueError("找不到已儲存的計畫")
-    argv = _adapter_argv(args.adapter)
-    plan = _run_plan(path, argv, args) if args.execute else _read_plan(path)
+    adapter = _adapter(args.adapter)
+    plan = _run_plan(path, adapter, args) if args.execute else _read_plan(path)
+    if not args.execute:
+        _bind(plan, adapter)
 
     agents = []
     execution_fields = ("reason", "exit_code", "elapsed_ms", "actual_model", "actual_effort",
-                        "metadata_ignored")
+                        "metadata_ignored", "adapter_result")
     for agent in sorted(plan["agents"], key=lambda role: role["phase"]):
         summary = {field: agent[field] for field in ("role", "phase", "model", "effort")}
         summary["status"] = tracking._status(agent)
@@ -232,6 +249,9 @@ def run(args):
         agents.append(summary)
     summary = dict(id=plan["id"], status=plan["status"] if args.execute else "preview",
                    timeout_seconds=args.timeout, max_parallel=args.max_parallel, agents=agents)
+    if "id" in adapter:
+        summary.update(harness=adapter["id"], synthetic=adapter["synthetic"],
+                       capabilities=adapter["capabilities"], skills=protocol.fingerprints(plan.get("skills", [])))
     if args.execute:
         summary["run_elapsed_ms"] = plan["run_elapsed_ms"]
     return summary

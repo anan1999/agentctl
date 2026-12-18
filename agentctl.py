@@ -16,6 +16,7 @@ from routing import classify, select_model, EFFORT_ORDER
 from skill_catalog import recommend
 import tracking
 import runner
+import harness_v1
 import evaluation
 import evidence
 import trials
@@ -126,10 +127,14 @@ def make_plan(args, cfg, paired_trial=False):
             require(selected[role], f"目前設定缺少試驗所需角色 {role}")
         group = selected
     skills = []
+    binding = {}
     if args.skills:
         catalog = (json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
                    if str(args.skills) == "-" else read(args.skills))
         skills = recommend(args.task, catalog, group)
+        if "harness" in catalog:
+            require(catalog.get("schema") == "skillctl.catalog.v1", "Expected a versioned catalog")
+            binding["harness"] = harness_v1.identifier(catalog["harness"])
     agents = []
     for role in [r for r in group if r != "reviewer"] + ["reviewer"]:
         pair = group[role]
@@ -142,7 +147,7 @@ def make_plan(args, cfg, paired_trial=False):
                            preferred=pair, downgraded=reduced, fallback=[model, effort] != pair,
                            responsibility=cfg["roles"][role]))
     return dict(level=level, detected=detected, reasons=reasons, override=bool(args.level),
-                strategy=args.strategy, skills=skills,
+                strategy=args.strategy, skills=skills, **binding,
                 model_source="provided" if args.models else "defaults/config",
                 status="planned", lead="主代理負責架構、分派、整合及驗收，未分派的工作由主代理執行",
                 agents=agents)
