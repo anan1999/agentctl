@@ -35,3 +35,5 @@ To compare saved plans, record an external acceptance result for each with `agen
 Use `agentctl trial create "Fix CSV totals" --case csv-01 --repo . --verifier tests/verify.py` to create matched plans and a manifest. Start from a clean Git worktree. The candidate adds a tester to the same implementer and reviewer settings as the baseline. Use separate workspaces at the returned commit and the same frozen verifier. Record each result using the trial's verifier fingerprint.
 
 See the [Traditional Chinese guide](README.md) for Codex setup and skillctl integration.
+
+[Protected routing and grant limits](docs/budget.md) covers automatic selection, local reservations and stop conditions.
