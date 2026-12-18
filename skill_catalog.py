@@ -13,6 +13,10 @@ HINTS = {
 def recommend(task, catalog, roles):
     if not isinstance(catalog, dict) or not isinstance(catalog.get("skills"), list):
         raise ValueError("需要 skillctl list 的 JSON 輸出")
+    versioned = "schema" in catalog
+    if versioned and catalog["schema"] != "skillctl.catalog.v1":
+        raise ValueError("Unsupported skill catalog schema")
+    seen = set()
     result = {}
     for row in catalog["skills"]:
         if not isinstance(row, dict) or not isinstance(row.get("status"), str):
@@ -20,6 +24,11 @@ def recommend(task, catalog, roles):
         name = row.get("name")
         if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", name):
             raise ValueError("無效的技能名稱")
+        if versioned:
+            if (name in seen or not isinstance(row.get("sha256"), str)
+                    or not re.fullmatch("[0-9a-f]{64}", row["sha256"])):
+                raise ValueError("Duplicate skill or invalid SHA-256")
+            seen.add(name)
         if row["status"] not in ("current", "local-only") or name == "agentctl-manager":
             continue
         hint, role = HINTS.get(name, (None, "lead"))
@@ -27,4 +36,6 @@ def recommend(task, catalog, roles):
         if explicit or (hint and re.search(hint, task, re.I)):
             result[name] = dict(name=name, role=role if role in roles else "lead",
                                 match="explicit" if explicit else "keyword")
+            if versioned:
+                result[name]["sha256"] = row["sha256"]
     return list(result.values())

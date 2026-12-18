@@ -2,6 +2,7 @@ name: Test and package
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -28,3 +29,17 @@ jobs:
       - run: agentctl --version
       - run: agentctl doctor
       - run: agentctl benchmark examples/routing-benchmark.json --min-accuracy 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: anan1999/skillctl
+          ref: d023f3fa62de3917a8fe176b697194b5f6d41362
+          path: .integration/skillctl
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: anan1999/codex-token-lab
+          ref: 90877c993ae380c1454938680ef2f832d1238e8b
+          path: .integration/lab
+          persist-credentials: false
+      - run: python -m pip install --no-deps ./.integration/skillctl
+      - run: python -X utf8 examples/integration.py .integration/skillctl .integration/lab --installed
