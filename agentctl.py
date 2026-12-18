@@ -20,7 +20,7 @@ import harness_v1
 import evaluation
 import evidence
 import trials
-from agentctl_data import __version__
+from agentctl_data import __version__, budget
 
 DEFAULT = Path(__file__).with_name("agentctl_data") / "defaults.json"
 LEVELS = ("simple", "standard", "complex", "critical")
@@ -176,7 +176,14 @@ def execute(args):
         return trials.show(args)
     if cmd == "verify":
         return evidence.run(args)
+    if cmd in ("auto", "budget"):
+        return budget.run(args)
     if cmd == "run":
+        if args.execute:
+            with budget.lock(home):
+                if budget.protected(home):
+                    raise ValueError("Protected home: use auto instead of arbitrary adapter execution")
+                return runner.run(args)
         return runner.run(args)
     if cmd in ("benchmark", "compare"):
         return evaluation.run(args)
@@ -241,7 +248,7 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stderr.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--home", type=Path, default=Path.home()/".config"/"agentctl")
+    parser.add_argument("--home", type=Path, default=Path(os.environ.get("AGENTCTL_HOME") or Path.home()/".config"/"agentctl"))
     parser.add_argument("--json", action="store_true", help="compact JSON")
     parser.add_argument("--version", action="version", version=f"agentctl {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -249,6 +256,7 @@ def main():
         sub.add_parser(cmd)
     tracking.add_commands(sub)
     runner.add_commands(sub)
+    budget.commands(sub)
     evaluation.add_commands(sub)
     evidence.add_commands(sub)
     trials.add_commands(sub)
@@ -285,11 +293,12 @@ def main():
     args = parser.parse_args()
     try:
         result = run(args)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
-    return int((args.command == "run" and result.get("status") == "failed") or
+    return int((args.command == "auto" and result["status"] == "stopped") or
+               (args.command == "run" and result.get("status") == "failed") or
                (args.command == "benchmark" and result["passed"] is False) or
                (args.command == "compare" and not result.get("gate", {}).get("passed", True)))
 

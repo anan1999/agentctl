@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Add [protected routing](docs/budget.md), live Codex quota checks, single-use grant accounting and offline dispatch receipts.
+
 ## 0.7.0
 
 - Add a [Pi 1.5 text-review adapter](docs/pi-adapter.md) for the Codex subscription provider with an offline probe, optional pinned SKILL.md input and private role answers.
