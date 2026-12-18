@@ -119,6 +119,56 @@ class RunnerTests(unittest.TestCase):
     def stored(self):
         return json.loads(self.path.read_text(encoding="utf-8"))
 
+    def harness(self, **edits):
+        self.save_plan(("reviewer", 1))
+        plan = dict(self.stored(), harness="demo", skills=[dict(name="example", sha256="a"*64)])
+        self.path.write_text(json.dumps(plan), encoding="utf-8")
+        self.script.write_text("""
+import json, os, sys
+job = json.load(sys.stdin.buffer)
+assert job["schema"] == "agentctl.job.v1" and job["kind"] == "execute"
+assert job["skills"] == [dict(name="example",sha256="a"*64)]
+result = dict(schema="agentctl.result.v1", harness=job["harness"], job_id=job["job_id"],
+              status="completed", skills_read=["example"], input_tokens=0, quality_passed=False)
+result.update(json.loads(sys.argv[1]))
+with open(os.environ["AGENTCTL_RESULT_FILE"], "w") as out:
+    json.dump(result, out)
+""", encoding="utf-8")
+        config = dict(schema="harness.adapter.v1", id="demo", synthetic=True,
+                      capabilities=["execute", "tokens", "skill_reads"],
+                      argv=[sys.executable, str(self.script), json.dumps(edits)])
+        self.adapter_file.write_text(json.dumps(config), encoding="utf-8")
+        return config
+
+    def test_v1_requires_explicit_binding_and_pins_skills(self):
+        config = self.harness()
+        before = self.path.read_bytes()
+        for bad in (dict(config, id="other"), dict(config, capabilities=["tokens"]),
+                    dict(argv=config["argv"])):
+            self.adapter_file.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                self.execute()
+        self.adapter_file.write_text(json.dumps(config))
+        self.assertEqual(self.invoke()["harness"], "demo")
+        self.assertEqual(self.path.read_bytes(), before)
+        output = self.execute()
+        self.assertEqual(output["status"], "completed")
+        report = output["agents"][0]["adapter_result"]
+        self.assertEqual(report["input_tokens"], 0)
+        self.assertIsNone(report["output_tokens"])
+        self.assertIsNone(report["actual_model"])
+        self.assertFalse(report["quality_passed"])
+        self.assertTrue(report["synthetic"])
+        self.assertNotIn(self.task, json.dumps(self.stored(), ensure_ascii=False))
+
+    def test_v1_rejects_spoofed_or_invalid_metadata(self):
+        for edit in (dict(job_id="other"), dict(harness="other"), dict(status="failed"),
+                     dict(skills_read=["unplanned"]), dict(input_tokens=True), dict(output_tokens=-1),
+                     dict(quality_passed="yes"), dict(raw_prompt=self.task)):
+            self.harness(**edit)
+            self.assertEqual(self.execute()["status"], "failed", edit)
+            self.assertNotIn(self.task, json.dumps(self.stored(), ensure_ascii=False))
+
     def test_preview_does_not_read_task_or_modify_plan(self):
         self.save_plan(("reviewer", 1))
         before = self.path.read_bytes()

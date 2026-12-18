@@ -9,6 +9,18 @@ from skill_catalog import recommend
 
 
 class TokenLabTests(unittest.TestCase):
+    def test_catalog_binding_survives_cli_plan_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            catalog = dict(schema="skillctl.catalog.v1", harness="my-tool", skills=[])
+            cmd = [sys.executable, "-B", str(Path(__file__).with_name("agentctl.py")),
+                   "--home", directory, "--json", "plan", "review", "--skills", "-", "--save"]
+            output = subprocess.run(cmd, input=json.dumps(catalog), text=True, encoding="utf-8",
+                                    capture_output=True, timeout=30, check=True)
+            plan = json.loads(output.stdout)
+            saved = home / "plans" / (plan["id"] + ".json")
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["harness"], "my-tool")
+
     def test_catalog_pins_only_eligible_skills(self):
         skill = dict(name="example", status="current", sha256="a"*64, path="private")
         data = dict(schema="skillctl.catalog.v1", skills=[skill])
@@ -50,6 +62,18 @@ class TokenLabTests(unittest.TestCase):
         self.assertEqual(report["regressions"], [2])
         self.assertEqual(report["input_tokens"], dict(comparable_pairs=1, change_percent=-50))
         self.assertIsNone(report["repeats"][1]["input_delta"])
+
+    def test_cross_harness_requires_explicit_fixed_variant(self):
+        self.rows[0]["harness"] = "other"
+        self.assertIn("error", self.compare(status=1))
+        for row in self.rows:
+            row["harness"] = row["variant"]
+            row["variant"] = "shared"
+        result = self.compare("--harness-variant", "shared")
+        self.assertEqual(result["token_lab"]["harness_variant"], "shared")
+        self.assertEqual(result["pairs"], 2)
+        self.rows[-1]["model"] = "different"
+        self.assertIn("error", self.compare("--harness-variant", "shared", status=1))
 
     def test_unknown_tokens_never_become_zero(self):
         for row in self.rows:

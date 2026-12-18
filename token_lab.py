@@ -32,8 +32,12 @@ def _context(row):
     for key in ("model", "effort"):
         if not isinstance(row.get(key), str) or not row[key].strip():
             raise ValueError(f"Missing {key}")
-    return {key: row[key] for key in ("batch_id", "benchmark_sha256", "synthetic",
-                                      "plan_id", "skills", "model", "effort")}
+    context = {key: row[key] for key in ("batch_id", "benchmark_sha256", "synthetic",
+                                         "plan_id", "skills", "model", "effort")}
+    if "harness" in row:
+        from harness_v1 import identifier
+        context["harness"] = identifier(row["harness"])
+    return context
 
 
 def _outcome(row):
@@ -61,20 +65,31 @@ def load_pairs(args):
     rows = read_comparison_json(args.file)
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise ValueError("Expected a Token Lab results array")
+    fixed = args.harness_variant
+    if fixed is not None and not fixed.strip():
+        raise ValueError("Specify a fixed variant for harness comparison")
     variants = {args.baseline: {}, args.candidate: {}}
     context = None
     seen = set()
     for row in rows:
         if args.batch and row.get("batch_id") != args.batch:
             continue
-        if row.get("task") != args.task or row.get("variant") not in (args.baseline, args.candidate):
+        if row.get("task") != args.task:
+            continue
+        if fixed and row.get("variant") != fixed:
+            continue
+        side = row.get("harness" if fixed else "variant")
+        if side not in (args.baseline, args.candidate):
             continue
         current = _context(row)
+        if fixed:
+            current.pop("harness")
+            current["harness_variant"] = fixed
         if context is not None and context != current:
             raise ValueError("Mixed batches or conditions. Select a single --batch")
         context = current
         repeat, run_id = row.get("repeat"), row.get("run_id")
-        series = variants[row["variant"]]
+        series = variants[side]
         if (type(repeat) is not int or repeat < 1 or repeat in series
                 or not isinstance(run_id, str) or not run_id or run_id in seen):
             raise ValueError("Missing or duplicate repeat or run ID")
