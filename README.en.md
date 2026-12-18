@@ -4,6 +4,8 @@ Plan coding-agent teams, dispatch them through a local adapter, and evaluate rec
 
 [Run the offline integration](docs/integration.md) with [skillctl](https://github.com/anan1999/skillctl) and [Codex Token Lab](https://github.com/anan1999/codex-token-lab). Trace the selected skills from a local plan to a paired report, including each individual regression. Use the installed alias `anan-agentctl` in a virtual environment if the command name conflicts.
 
+[Audit a real review batch](https://github.com/anan1999/codex-token-lab/blob/main/cases/skillctl-review/README.md) with `agentctl compare`. Across three repeats of one skill update, the skillctl diff saved 37.03% of input tokens versus complete folders and 0.08% versus a Git diff. All nine live reviews passed the same checks.
+
 ## Install and plan
 
 ```sh

@@ -10,6 +10,8 @@ agentctl is an offline CLI for planning coding-agent teams and keeping an execut
 
 搭配 [skillctl](https://github.com/anan1999/skillctl) 和 [Codex Token Lab](https://github.com/anan1999/codex-token-lab)，你可以在計畫中留下技能指紋，並逐次檢查兩個方案的正確率與輸入 token 差異。[執行離線範例](docs/integration.md) 只需要 Python 3.10+ 和三份原始碼，不會呼叫模型。已安裝其他同名工具時，請在獨立虛擬環境使用 `anan-agentctl`。
 
+[查看真實的配對案例](https://github.com/anan1999/codex-token-lab/blob/main/cases/skillctl-review/README.md)。用 `agentctl compare` 核對同一筆技能更新的九次 Codex 審查，九次都答對。相較兩版完整檔案，傳入 skillctl 差異每次少用 10,811 個輸入 Token（37.03%）。相較 Git 差異，平均只少 14 個（0.08%）。案例附逐次用量與離線驗證指令。
+
 ## 快速開始
 
 從包含 `pyproject.toml` 的版本安裝後就能呼叫 `agentctl`。
