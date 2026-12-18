@@ -9,6 +9,7 @@ from statistics import mean
 from routing import EFFORT_ORDER, classify
 import tracking
 import evidence
+import token_lab
 
 
 def add_commands(sub):
@@ -18,7 +19,11 @@ def add_commands(sub):
 
     comparison = sub.add_parser("compare", help="比較同一批任務的兩種派工策略")
     comparison.add_argument("file", type=Path)
-    comparison.add_argument("--from-plans", action="store_true", help="從已獨立驗收的計畫讀取結果")
+    source = comparison.add_mutually_exclusive_group()
+    source.add_argument("--token-lab", action="store_true", help="Compare Codex Token Lab v1 records")
+    for flag in ("task", "baseline", "candidate", "batch"):
+        comparison.add_argument("--" + flag, help="Token Lab " + flag)
+    source.add_argument("--from-plans", action="store_true", help="從已獨立驗收的計畫讀取結果")
     comparison.add_argument("--include", action="append", default=[], type=Path, metavar="FILE",
                             help="併入另一份計畫配對清單，可重複指定")
 
@@ -181,7 +186,14 @@ def run(args, policy=None):
     if args.command == "benchmark":
         return _benchmark(args)
     if args.command == "compare":
-        if args.from_plans:
+        if not args.token_lab and any((args.task, args.baseline, args.candidate, args.batch)):
+            raise ValueError("Variant selection requires --token-lab")
+        if args.token_lab:
+            if args.include:
+                raise ValueError("--include requires --from-plans")
+            pairs, report = token_lab.load_pairs(args)
+            result = dict(_aggregate_pairs(pairs), token_lab=report)
+        elif args.from_plans:
             pairs, unit = evidence.load_pairs(args.file, args.home, args.include)
             result = dict(_aggregate_pairs(pairs), cost_unit=unit)
         else:

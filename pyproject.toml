@@ -15,10 +15,11 @@ Repository = "https://github.com/anan1999/agentctl"
 
 [project.scripts]
 agentctl = "agentctl:main"
+anan-agentctl = "agentctl:main"
 
 [tool.setuptools]
 packages = ["agentctl_data"]
-py-modules = ["agentctl", "evaluation", "evidence", "routing", "runner", "skill_catalog", "tracking", "trials"]
+py-modules = ["agentctl", "evaluation", "evidence", "routing", "runner", "skill_catalog", "tracking", "trials", "token_lab"]
 
 [tool.setuptools.package-data]
 agentctl_data = ["defaults.json"]

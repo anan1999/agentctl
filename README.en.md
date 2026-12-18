@@ -2,6 +2,8 @@
 
 Plan coding-agent teams, dispatch them through a local adapter, and evaluate recorded outcomes. Requires Python 3.10 or newer and uses the standard library at runtime.
 
+[Run the offline integration](docs/integration.md) with [skillctl](https://github.com/anan1999/skillctl) and [Codex Token Lab](https://github.com/anan1999/codex-token-lab). Trace the selected skills from a local plan to a paired report, including each individual regression. Use the installed alias `anan-agentctl` in a virtual environment if the command name conflicts.
+
 ## Install and plan
 
 ```sh

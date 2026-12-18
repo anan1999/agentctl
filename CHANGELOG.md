@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Carry skillctl catalog fingerprints through saved plans while retaining legacy planning.
+- Compare paired Token Lab v1 results by batch, with per-repeat outcomes and token deltas.
+- Add the `anan-agentctl` alias and an [offline three-repository example](docs/integration.md).
+
 ## 0.4.0
 
 - Create paired agent plans from a clean Git commit with a shared verifier fingerprint.

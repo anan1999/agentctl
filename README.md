@@ -1,10 +1,14 @@
 # agentctl
 
-[English quickstart](README.en.md) · [Changelog](CHANGELOG.md)
+[English quickstart](README.en.md) · [Changelog](CHANGELOG.md) · [三專案離線範例](docs/integration.md)
 
 agentctl is an offline CLI for planning coding-agent teams and keeping an execution record. Turn a task summary into an inspectable plan with roles, model and reasoning-effort proposals, and a phase order. A lead agent can dispatch the plan and record what ran, or you can execute a saved plan through an explicitly configured local adapter. The planner uses only the Python 3.10+ standard library.
 
 用一段任務摘要產生可檢查的角色、模型、思考強度與執行順序。可由 Codex 主代理派工及回報，也可用明確指定的本機 adapter 執行已保存的計畫。agentctl 本身無模型服務依賴。
+
+## 從技能版本追到測試結果
+
+搭配 [skillctl](https://github.com/anan1999/skillctl) 和 [Codex Token Lab](https://github.com/anan1999/codex-token-lab)，你可以在計畫中留下技能指紋，並逐次檢查兩個方案的正確率與輸入 token 差異。[執行離線範例](docs/integration.md) 只需要 Python 3.10+ 和三份原始碼，不會呼叫模型。已安裝其他同名工具時，請在獨立虛擬環境使用 `anan-agentctl`。
 
 ## 快速開始
 
