@@ -23,9 +23,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - run: node --test test_pi_adapter.mjs
       - run: python -B -X utf8 -m unittest discover -v
       - run: python -m pip wheel --no-deps --wheel-dir dist .
       - run: python -m pip install --no-index --find-links dist anan1999-agentctl
+      - name: Verify packaged Pi adapter
+        working-directory: ${{ runner.temp }}
+        run: python -c "import importlib.resources as r; assert r.files('agentctl_data').joinpath('pi_adapter.mjs').is_file()"
       - run: agentctl --version
       - run: agentctl doctor
       - run: agentctl benchmark examples/routing-benchmark.json --min-accuracy 1

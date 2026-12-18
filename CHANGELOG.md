@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Add a [Pi 1.5 text-review adapter](docs/pi-adapter.md) for the Codex subscription provider with an offline probe, optional pinned SKILL.md input and private role answers.
+- Reject mismatched or one-sided prompt hashes when pairing harnesses. Preserve legacy batches without prompt fingerprints.
+
 ## 0.6.0
 
 - Add [Harness Adapter v1](docs/harness-v1.md) alongside legacy argv-only adapters.

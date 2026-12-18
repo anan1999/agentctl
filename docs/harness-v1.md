@@ -8,6 +8,8 @@ Use the same local adapter for team execution and controlled benchmarks. An adap
 | agentctl | v0.6.0 | Select skill fingerprints, issue jobs, validate results and compare paired runs |
 | [Codex Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/HARNESS.md) | v0.2.0 | Prepare isolated fixtures, run adapters and verify answers |
 
+[Pi with a Codex subscription](pi-adapter.md) is the first live adapter. Use the offline example below to check the protocol without an account.
+
 ## Run the offline exercise
 
 From an empty folder with Python 3.10+ and Git, run the following commands.
