@@ -19,5 +19,10 @@ jobs:
           set -eu
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           main=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          test "$main" = "$GITHUB_SHA"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag
+          tag=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          gh api "repos/$GH_REPO/git/tags/$tag" > "$RUNNER_TEMP/tag.json"
+          commit=$(jq -er '.object.sha' "$RUNNER_TEMP/tag.json")
+          test "$main" = "$commit"
+          [[ "$GITHUB_SHA" == "$commit" || "$GITHUB_SHA" == "$tag" ]] || exit 1
+          jq -er '.message' "$RUNNER_TEMP/tag.json" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"

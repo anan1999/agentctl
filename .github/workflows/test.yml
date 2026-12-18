@@ -32,13 +32,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: anan1999/skillctl
-          ref: 37faaf4a9e08d4e3446730ff8c7851e180075ba6
+          ref: d023f3fa62de3917a8fe176b697194b5f6d41362
           path: .integration/skillctl
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: anan1999/codex-token-lab
-          ref: 6dddfcbef54bf1c78f1040c551c567133c9796cf
+          ref: 90877c993ae380c1454938680ef2f832d1238e8b
           path: .integration/lab
           persist-credentials: false
       - run: python -m pip install --no-deps ./.integration/skillctl
