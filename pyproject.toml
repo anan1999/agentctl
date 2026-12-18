@@ -22,7 +22,7 @@ packages = ["agentctl_data"]
 py-modules = ["agentctl", "evaluation", "evidence", "routing", "harness_v1", "runner", "skill_catalog", "tracking", "trials", "token_lab"]
 
 [tool.setuptools.package-data]
-agentctl_data = ["defaults.json"]
+agentctl_data = ["defaults.json", "pi_adapter.mjs"]
 
 [tool.setuptools.dynamic]
 version = {attr = "agentctl_data.__version__"}

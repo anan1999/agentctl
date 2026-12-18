@@ -75,6 +75,15 @@ class TokenLabTests(unittest.TestCase):
         self.rows[-1]["model"] = "different"
         self.assertIn("error", self.compare("--harness-variant", "shared", status=1))
 
+    def test_paired_prompt_hashes_cannot_change_or_disappear(self):
+        for row in self.rows:
+            row.update(harness=row["variant"], variant="shared", prompt_sha256="a"*64)
+        self.assertEqual(self.compare("--harness-variant", "shared")["pairs"], 2)
+        self.rows[-1]["prompt_sha256"] = "b"*64
+        self.assertIn("error", self.compare("--harness-variant", "shared", status=1))
+        del self.rows[-1]["prompt_sha256"]
+        self.assertIn("error", self.compare("--harness-variant", "shared", status=1))
+
     def test_unknown_tokens_never_become_zero(self):
         for row in self.rows:
             row.pop("usage")

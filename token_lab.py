@@ -70,6 +70,7 @@ def load_pairs(args):
         raise ValueError("Specify a fixed variant for harness comparison")
     variants = {args.baseline: {}, args.candidate: {}}
     context = None
+    prompts = {}
     seen = set()
     for row in rows:
         if args.batch and row.get("batch_id") != args.batch:
@@ -93,6 +94,10 @@ def load_pairs(args):
         if (type(repeat) is not int or repeat < 1 or repeat in series
                 or not isinstance(run_id, str) or not run_id or run_id in seen):
             raise ValueError("Missing or duplicate repeat or run ID")
+        if fixed:
+            prompt = row.get("prompt_sha256")
+            if ("prompt_sha256" in row and not _hex(prompt, 64)) or prompts.setdefault(repeat, prompt) != prompt:
+                raise ValueError("Harness comparison requires matching prompt fingerprints")
         seen.add(run_id)
         series[repeat] = _outcome(row)
     before, after = variants.values()
