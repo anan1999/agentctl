@@ -197,7 +197,10 @@ def dispatch(home, args, s):
         if check["reason"]:
             return stop(check["reason"])
     try:
-        answer, used, generated = (providers.review(task, s["org"]) if api else providers.codex(task))
+        if api:
+            answer, used, generated = providers.review(task, s["org"])
+        else:
+            answer, used, generated = providers.codex(task, daily_folder=home / "daily-v1", level=level)
     except providers.Stopped as error:
         return stop(str(error))
     finally:

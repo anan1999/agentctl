@@ -1,5 +1,7 @@
 # agentctl
 
+[Codex 日常工作流程](docs/daily.md) · 登錄 GitHub 專案，取得技能建議，保留本機任務紀錄。
+
 [預算管理與自動選擇](docs/budget.md) · `anan-agentctl budget protect` 啟用共用保護。`auto` 預設只預覽，執行前檢查訂閱或單次贈額確認。額度不明即停止，不自動換來源。
 
 [Pi + Codex subscription](docs/pi-adapter.md) · [Matched skillctl review](https://github.com/anan1999/codex-token-lab/tree/main/cases/pi-codex-review)

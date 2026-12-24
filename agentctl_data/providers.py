@@ -134,13 +134,14 @@ def quota():
         return dict(reason="quota_unknown")
 
 
-def codex(task):
+def codex(task, *, daily_folder=None, level=None):
     # A single ephemeral, read-only review. Never let a CLI override select another provider.
     cmd = [executable(), "exec", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules",
            "--skip-git-repo-check", "--sandbox", "read-only", "-m", CODEX_MODEL,
            "-c", 'model_provider="openai"', "-c", 'forced_login_method="chatgpt"',
            "-c", 'model_reasoning_effort="low"', "-"]
     try:
+        started_ms = time.time_ns() // 1000000
         proc = subprocess.run(cmd, input=task.encode(), capture_output=True, env=environment(), timeout=90)
         if proc.returncode:
             raise Stopped("codex_stopped")
@@ -151,6 +152,17 @@ def codex(task):
         if (len(completed) != 1 or not messages or not messages[-1].strip()
                 or any(e.get("type") in ("error", "turn.failed") for e in events)):
             raise Stopped("codex_unconfirmed")
-        return messages[-1], *usage(completed[0].get("usage"))
+        counts = usage(completed[0].get("usage"))
+        if daily_folder is not None:
+            from agentctl_data import daily
+            import sqlite3
+            import sys
+            threads = [e.get("thread_id") for e in events if e.get("type") == "thread.started"]
+            if len(threads) == 1:
+                try:
+                    daily.completed_exec(daily_folder, threads[0], CODEX_MODEL, level, started_ms, counts)
+                except (OSError, ValueError, sqlite3.Error):
+                    print("agentctl daily: usage unavailable", file=sys.stderr)
+        return messages[-1], *counts
     except (ValueError, OSError, subprocess.TimeoutExpired, KeyError, TypeError, AttributeError, RecursionError):
         raise Stopped("codex_unconfirmed") from None
