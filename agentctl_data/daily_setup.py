@@ -14,6 +14,8 @@ from agentctl_data import daily
 from harness_v1 import read_json
 
 LABEL = "agentctl daily v1"
+# Codex includes shell startup in the limit, which can exceed 3s on Windows.
+HOOK_TIMEOUT = 10 if os.name == "nt" else 3
 
 
 def commands(sub):
@@ -62,21 +64,29 @@ def configure(folder, codex_home, apply, remove):
         raise ValueError("Invalid hooks.json")
     groups = doc["hooks"]
     changes = []
-    entry = {"hooks": [dict(type="command", command=cmd, timeout=3, statusMessage=LABEL)]}
+
+    def group(seconds):
+        return {"hooks": [dict(type="command", command=cmd, timeout=seconds, statusMessage=LABEL)]}
+
     for event in daily.EVENTS:
+        # Codex always clamps Interrupt to three seconds.
+        entry = group(3 if event == "Interrupt" else HOOK_TIMEOUT)
         items = groups.get(event, [])
         if not isinstance(items, list):
             raise ValueError("Invalid event list")
         current = [item for item in items if any(h.get("statusMessage") == LABEL
                    for h in item.get("hooks", []))]
-        if current and current != [entry]:
+        if current and current != [entry] and current != [group(3)]:
             raise ValueError("Existing daily hook differs. Review it before replacing.")
         if remove and current:
-            items.remove(entry)
+            items.remove(current[0])
             if not items:
                 groups.pop(event)
             changes.append(event)
-        if not remove and not current:
+        elif current and current != [entry]:
+            items[items.index(current[0])] = entry
+            changes.append(event)
+        elif not remove and not current:
             groups.setdefault(event, []).append(entry)
             changes.append(event)
     result = dict(action="remove" if remove else "install", changed=changes,

@@ -17,7 +17,7 @@ Registration updates the hints for that owner/repository. Use only names already
 
 ## Enable and check
 
-1. Inspect the preview, then run `anan-agentctl daily hooks --apply`. This adds UserPromptSubmit, Stop and Interrupt groups to the user hooks file, retaining existing groups and backing up the original. Review the Python executable and the installed versioned copy. Use a stable Python installation.
+1. Inspect the preview, then run `anan-agentctl daily hooks --apply`. This adds UserPromptSubmit, Stop and Interrupt groups to the user hooks file, retaining existing groups and backing up the original. The timeout includes shell startup and is 10 seconds for UserPromptSubmit and Stop on Windows. Interrupt and all other platforms keep the 3-second limit. Slow shell startup can leave an interrupted turn open. Applying a preview upgrades matching 3-second Windows entries in place. Review the Python executable and the installed versioned copy. Use a stable Python installation.
 2. In Codex open Settings → Hooks, or type `/hooks` in the CLI. Review and trust only the three **agentctl daily v1** commands. [Codex skips untrusted hooks](https://developers.openai.com/codex/hooks/). Start a fresh thread inside a registered checkout.
 3. Submit a normal task and check `anan-agentctl daily report --limit 5`. Look for the correct project and `via: hook`. The CLI also joins usage from successful protected Codex runs when a single thread matches. Without an observed hook it creates a distinct `via: exec` entry. An exec entry alone does not verify hook activation.
 

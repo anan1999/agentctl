@@ -104,6 +104,30 @@ class DailyTests(unittest.TestCase):
         setup.configure(self.folder, codex, True, True)
         self.assertEqual(json.loads(target.read_text()), doc)
 
+    def test_upgrade_exact_legacy_timeout_only(self):
+        from unittest.mock import patch
+        codex = self.root / "codex"
+        path = codex / "hooks.json"
+        with patch.object(setup, "HOOK_TIMEOUT", 3):
+            setup.configure(self.folder, codex, True, False)
+        original = path.read_bytes()
+        with patch.object(setup, "HOOK_TIMEOUT", 10):
+            self.assertEqual(setup.configure(self.folder, codex, False, False)["changed"], ["UserPromptSubmit", "Stop"])
+            self.assertEqual(path.read_bytes(), original)
+            result = setup.configure(self.folder, codex, True, False)
+            self.assertEqual(Path(result["backup"]).read_bytes(), original)
+            self.assertFalse(setup.configure(self.folder, codex, True, False)["changed"])
+            groups = json.loads(path.read_bytes())["hooks"]
+            for event in d.EVENTS:
+                self.assertEqual(groups[event][0]["hooks"][0]["timeout"], 3 if event == "Interrupt" else 10)
+            groups["Stop"][0]["hooks"][0]["timeout"] = 6
+            path.write_text(json.dumps(dict(hooks=groups)))
+            with self.assertRaises(ValueError):
+                setup.configure(self.folder, codex, True, False)
+            path.write_bytes(original)
+            setup.configure(self.folder, codex, True, True)
+            self.assertEqual(json.loads(path.read_bytes())["hooks"], {})
+
     def test_modified_install_is_preserved(self):
         codex = self.root / "codex"
         setup.configure(self.folder, codex, True, False)
