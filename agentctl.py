@@ -1,5 +1,6 @@
 """Plan, run, and evaluate coding-agent teams."""
 import argparse
+import sqlite3
 from copy import deepcopy
 from datetime import datetime, timezone
 import math
@@ -20,7 +21,7 @@ import harness_v1
 import evaluation
 import evidence
 import trials
-from agentctl_data import __version__, budget
+from agentctl_data import __version__, budget, daily_setup
 
 DEFAULT = Path(__file__).with_name("agentctl_data") / "defaults.json"
 LEVELS = ("simple", "standard", "complex", "critical")
@@ -176,6 +177,8 @@ def execute(args):
         return trials.show(args)
     if cmd == "verify":
         return evidence.run(args)
+    if cmd == "daily":
+        return daily_setup.run(args)
     if cmd in ("auto", "budget"):
         return budget.run(args)
     if cmd == "run":
@@ -257,6 +260,7 @@ def main():
     tracking.add_commands(sub)
     runner.add_commands(sub)
     budget.commands(sub)
+    daily_setup.commands(sub)
     evaluation.add_commands(sub)
     evidence.add_commands(sub)
     trials.add_commands(sub)
@@ -293,7 +297,7 @@ def main():
     args = parser.parse_args()
     try:
         result = run(args)
-    except (ValueError, OSError, RecursionError) as exc:
+    except (ValueError, OSError, RecursionError, sqlite3.Error) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))

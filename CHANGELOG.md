@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Add [daily project recognition](docs/daily.md), opt-in Codex hooks and per-turn evidence for protected reviews.
+
 ## 0.8.0
 
 - Add [protected routing](docs/budget.md), live Codex quota checks, single-use grant accounting and offline dispatch receipts.

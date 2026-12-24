@@ -37,3 +37,5 @@ Use `agentctl trial create "Fix CSV totals" --case csv-01 --repo . --verifier te
 See the [Traditional Chinese guide](README.md) for Codex setup and skillctl integration.
 
 [Protected routing and grant limits](docs/budget.md) covers automatic selection, local reservations and stop conditions.
+
+[Daily workflow](docs/daily.md) covers registration, review of optional hooks and local turn reports.
