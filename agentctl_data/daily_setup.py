@@ -10,7 +10,7 @@ import tempfile
 from uuid import uuid4
 
 import routing
-from agentctl_data import daily
+from agentctl_data import daily, desktop
 from harness_v1 import read_json
 
 LABEL = "agentctl daily v1"
@@ -24,6 +24,9 @@ def commands(sub):
     register = actions.add_parser("register", allow_abbrev=False)
     register.add_argument("checkout", type=Path)
     register.add_argument("--skill", action="append", default=[])
+    register.add_argument("--desktop", action="store_true", help="Allow bounded local desktop usage reconciliation")
+    sync = actions.add_parser("sync", help="Import recent turns in the current registered Desktop thread")
+    sync.add_argument("--limit", type=int, default=2)
     forget = actions.add_parser("unregister")
     forget.add_argument("project")
     report = actions.add_parser("report")
@@ -47,7 +50,7 @@ def command(argv):
 def artifact(folder):
     # No imports from the active checkout, including when launched in untrusted directories.
     source = "\n\n".join(Path(module.__file__).read_text(encoding="utf-8")
-                         for module in (routing, daily)).encode()
+                         for module in (routing, desktop, daily)).encode()
     digest = sha256(source).hexdigest()
     script = folder / digest / "codex_daily.py"
     return script, source, command([sys.executable, "-I", "-S", "-B", str(script)])
@@ -129,10 +132,21 @@ def run(args):
     if args.action == "hooks":
         return configure(folder, args.codex_home.expanduser(), args.apply, args.remove)
     if args.action == "register":
-        return dict(registered=daily.register(folder, args.checkout.resolve(), args.skill))
+        return dict(registered=daily.register(folder, args.checkout.resolve(), args.skill, args.desktop))
+    if args.action == "sync":
+        slug = daily.repository(Path.cwd())
+        try:
+            count = desktop.sync_desktop(folder, desktop.desktop_home(), slug,
+                                         os.environ.get("CODEX_THREAD_ID"), limit=args.limit, import_turns=True)
+        except desktop.DESKTOP_ERRORS as exc:
+            raise ValueError("Unable to reconcile the current Desktop thread") from exc
+        if not count:
+            raise ValueError("No matching turns. Check the registered origin, --desktop opt-in and current thread.")
+        return dict(processed=count)
     if args.action == "unregister":
         from contextlib import closing
         with closing(daily.connect(folder)) as db, db:
+            db.execute("DELETE FROM desktop_projects WHERE slug=?", (args.project,))
             changed = db.execute("DELETE FROM projects WHERE slug=?", (args.project,)).rowcount
         return dict(removed=bool(changed))
     return daily.report(folder, args.limit)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- Add opt-in Desktop turn reconciliation, local skill read evidence and bounded import with pending status. See the [upgrade steps](docs/daily.md).
+
 ## 0.9.0
 
 - Add [daily project recognition](docs/daily.md), opt-in Codex hooks and per-turn evidence for protected reviews.

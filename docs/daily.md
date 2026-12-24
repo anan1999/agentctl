@@ -1,6 +1,6 @@
 # Daily Codex workflow
 
-Recognize a registered GitHub project, suggest up to four local skills and keep a private per-turn journal. This optional integration runs on demand. It never calls a model, launches an adapter, reads a transcript, grants trust or changes billing. It does not enforce a spending limit on Codex itself. Use [protected dispatch](budget.md) when you need a preflight.
+Recognize a registered GitHub project, suggest up to four local skills and keep a private per-turn journal. This optional integration runs on demand. It never calls a model, launches an adapter, grants trust or changes billing. It does not enforce a spending limit on Codex itself. Use [protected dispatch](budget.md) when you need a preflight.
 
 ## Register and preview
 
@@ -34,6 +34,29 @@ Use a private UTF-8 destination. The database lives under `AGENTCTL_HOME/daily-v
 The recorder uses a project and hashed thread/turn identifiers for deduplication. It stores timestamps, observed duration, source, scope estimate, model slug when recognized, suggested skill names and token counts when directly reported. Scope uses the first 8,192 characters in memory. No prompt, answer, raw IDs, repository path or transcript contents are saved by the recorder. The report contains project names and opaque turn IDs and is still private.
 
 A first Stop or Interrupt closes that turn. A missing terminal event stays started. A Stop can precede a continuation by another hook. It never establishes correctness. Token counters are nullable, and duration sums may overlap. Oversize payloads, unavailable local files or lock contention can cause missing observations. No inference is retried.
+
+## Desktop usage and read evidence
+
+Enable this separately for each trusted GitHub origin. When upgrading, preview and remove the old hooks **with the old installer** first. That leaves the journal, registry, other hook groups and budget ledger in place. Review the new command in Codex after applying it. Reopen an existing conversation if it still uses the older command.
+
+```sh
+anan-agentctl daily register . --desktop --skill safe-change
+anan-agentctl daily hooks
+anan-agentctl daily hooks --apply
+# From a shell tool inside the registered Desktop conversation, if backfill is wanted
+anan-agentctl daily sync --limit 2
+anan-agentctl daily report --limit 100
+```
+
+The three lifecycle commands perform local checks on demand. Registration without `--desktop` on a new project only enables the basic journal. Re-registering an opted-in project keeps its Desktop consent. Unregister it to revoke both permissions, then register without the flag if needed. No API key, daemon or additional model call is needed. A GitHub origin also matches other local clones of that origin.
+
+Desktop mode uses the local Codex state and thread history indexes to find the matching Desktop session and turn offsets. It reads only scoped ranges under the local sessions directory, ignoring prompts and answers. For file read evidence it inspects successful command metadata and checks for a matching SKILL.md header in returned output. This is a lower bound, not an execution or quality signal. The journal retains counter summaries, up to 32 observed skill names and a local database row locator. It does not copy transcript text or persist raw thread IDs. Treat the journal and exports as private.
+
+The [Codex hook contract](https://developers.openai.com/codex/hooks/) does not guarantee a stable transcript format. This adapter supports the tested state_5, thread_history_1 and compact JSONL layout. A turn must start and end with its own ID. Every available event must reconcile with its predecessor within the turn. Cached input and reasoning output are subsets. A missing database, changed format, incomplete projection, inconsistent counters, turn over 64 MiB or line over 4 MiB can leave a turn unmeasured. Do not infer account spend or assume coverage outside the report.
+
+The next submit or report revisits pending samples, including a Stop that ran before the final token event. Reports revisit at most 20 recent pending records using verified local locators. Explicit sync uses the current CODEX_THREAD_ID, never a directory-wide history scan. It imports at most 20 recent turns. Repeated imports share the same journal key. Imported turns have `via: desktop` and no inferred recommendations. A real recorded hook retains `via: hook`.
+
+A report with Desktop data uses `agentctl.daily.v2`. Use `desktop.usage` only for `verified` samples. Other statuses are `pending`, `missing`, `interrupted` and `inconsistent`. Existing v1 rows keep their top-level usage fields. [Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/DAILY.md) groups by project, UTC date and ISO week. [skillctl](https://github.com/anan1999/skillctl/blob/main/docs/daily.md) shows observed reads separately from suggestions.
 
 ## Roll back
 
