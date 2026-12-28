@@ -62,6 +62,7 @@ def sample_turn(path, turn, *, collect_reads=True):
         raise ValueError("Unusable turn range")
     count = 0
     previous = None
+    after_compaction = False
     sums = [0] * len(COUNTERS)
     reads = set()
     incomplete = False
@@ -77,6 +78,8 @@ def sample_turn(path, turn, *, collect_reads=True):
             if b'"type":"event_msg"' not in raw[:160]:
                 if first:
                     raise ValueError("Missing start")
+                if b'"type":"compacted"' in raw[:160] and json.loads(raw).get("type") == "compacted":
+                    after_compaction = True
                 continue
             prefix = raw[:220]
             if not first and not any(tag in prefix for tag in (
@@ -100,11 +103,20 @@ def sample_turn(path, turn, *, collect_reads=True):
             elif kind == "item_completed":
                 reads.update(read_evidence(event["item"]))
             elif kind == "token_count":
+                compacted, after_compaction = after_compaction, False
                 info = event.get("info")
                 if info is None:
                     incomplete = True
                     continue
-                total, last = vector(info["total_token_usage"]), vector(info["last_token_usage"])
+                total = vector(info["total_token_usage"])
+                delta = info["last_token_usage"]
+                # Desktop can emit a context size after compaction without a usage delta.
+                if compacted and total == previous:
+                    values = tuple(delta[k] for k in COUNTERS)
+                    if (all(type(n) is int for n in values) and values[:-1] == (0, 0, 0, 0)
+                            and 0 < values[-1] < 2**63):
+                        continue
+                last = vector(delta)
                 if (any(a < b for a, b in zip(total, last)) or
                         (previous is not None and tuple(a-b for a, b in zip(total, previous)) != last)):
                     raise ValueError("Discontinuous or duplicate counters")

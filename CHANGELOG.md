@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- Keep Desktop usage measurable across context compaction without counting a context snapshot as additional usage.
+
 ## 0.11.0
 
 - Add opt-in local Git aliases, per-thread hook diagnostics and bounded Desktop recovery. See [daily setup](docs/daily.md).
