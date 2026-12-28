@@ -2,6 +2,25 @@
 
 Recognize a registered GitHub project, suggest up to four local skills and keep a private per-turn journal. This optional integration runs on demand. It never calls a model, launches an adapter, grants trust or changes billing. It does not enforce a spending limit on Codex itself. Use [protected dispatch](budget.md) when you need a preflight.
 
+## Phase 1.6 · Local Git and hook health
+
+```sh
+anan-agentctl daily local-git --enable
+anan-agentctl daily doctor
+anan-agentctl daily report --limit 100
+anan-agentctl daily local-git --disable
+```
+
+Local Git mode is off by default. The three user hooks apply across checkouts once installed and trusted. See the upgrade instructions below. Named registrations keep their configured hints and Desktop permissions. Other local Git checkouts, including those without an origin, use a keyed `project-<24 hex digits>` alias and a generic safe-change hint. Worktrees share the primary checkout identity. Moving or cloning a checkout can change the alias. No repository files are edited. Do not enable on machines where collection across private repositories is inappropriate.
+
+The alias uses HMAC-SHA256 over the normalized local root and a random key in the private daily directory. The key stays local. Alias rows exclude project names, remotes, paths and read skill names. A pseudonym still links activity across reports. Reports may include named registrations alongside aliases. Disabling the mode preserves the private key and history. Unregistering a named checkout makes it eligible for anonymous handling while the mode remains enabled.
+
+The doctor separates script integrity, expected command configuration, and the last observed runtime version for this thread. It reports handler time without shell startup. Trust is managed by Codex. The stable group label is independent of the version. A thread that began with older hooks might need reopening. An unobserved or outdated submit does not establish which client command timed out. A missing count is unknown when the Desktop evidence cannot be checked.
+
+On a successful lifecycle event the observer checks at most eight recent turns in that Desktop thread. A report independently checks the current thread when available and up to five total threads using recent verified local locators. It does not enumerate all chats. The start bound is the opt-in time for local aliases and new named registrations. Legacy named installations use same-thread evidence or the new local opt-in. A missing terminal row with usable boundaries can be recovered once. Existing verified samples are retained. Missing or inconsistent counters do not contribute to totals. Without a subsequent event or report, no reconciliation runs.
+
+A v3 report adds aliases and `via: recovered`. Recovered rows have no invented recommendations. The v1 and v2 formats still apply to earlier data. Older gaps beyond the automatic window require scoped sync where consent allows it. There is no automatic deletion or new background service.
+
 ## Register and preview
 
 Use Python 3.10+ and the installed `anan-agentctl` command or `python agentctl.py`. Run registration once per trusted checkout. The same normalized origin works from its subdirectories, clones and linked worktrees.
@@ -13,7 +32,7 @@ anan-agentctl daily register ../codex-token-lab --skill failure-triage --skill s
 anan-agentctl daily hooks
 ```
 
-Registration updates the hints for that owner/repository. Use only names already known to you. Names are suggestions, not executable instructions or claims that a skill was loaded. The nearest Git boundary wins. Only literal GitHub HTTPS, git@github.com and ssh://git@github.com origins are recognized. A remote name is an identity hint, not proof of authenticity. Forks, non-Git folders, unregistered repositories and missing origins get no model context or turn record.
+Registration updates the hints for that owner/repository. Use only names already known to you. Names are suggestions, not executable instructions or claims that a skill was loaded. The nearest Git boundary wins. Only literal GitHub HTTPS, git@github.com and ssh://git@github.com origins are recognized. A remote name is an identity hint, not proof of authenticity. With local Git mode off, unregistered origins and missing origins are skipped. Non-Git folders are always skipped.
 
 ## Enable and check
 
@@ -56,7 +75,7 @@ The [Codex hook contract](https://developers.openai.com/codex/hooks/) does not g
 
 The next submit or report revisits pending samples, including a Stop that ran before the final token event. Reports revisit at most 20 recent pending records using verified local locators. Explicit sync uses the current CODEX_THREAD_ID, never a directory-wide history scan. It imports at most 20 recent turns. Repeated imports share the same journal key. Imported turns have `via: desktop` and no inferred recommendations. A real recorded hook retains `via: hook`.
 
-A report with Desktop data uses `agentctl.daily.v2`. Use `desktop.usage` only for `verified` samples. Other statuses are `pending`, `missing`, `interrupted` and `inconsistent`. Existing v1 rows keep their top-level usage fields. [Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/DAILY.md) groups by project, UTC date and ISO week. [skillctl](https://github.com/anan1999/skillctl/blob/main/docs/daily.md) shows observed reads separately from suggestions.
+Desktop data uses `agentctl.daily.v2` or the v3 extension described above. Use `desktop.usage` only for `verified` samples. Other statuses are `pending`, `missing`, `interrupted` and `inconsistent`. Existing v1 rows keep their top-level usage fields. [Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/DAILY.md) groups by project, UTC date and ISO week. [skillctl](https://github.com/anan1999/skillctl/blob/main/docs/daily.md) shows observed reads separately from suggestions.
 
 ## Roll back
 

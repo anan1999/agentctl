@@ -53,7 +53,7 @@ def read_evidence(item):
     return matches
 
 
-def sample_turn(path, turn):
+def sample_turn(path, turn, *, collect_reads=True):
     """Prove the boundaries and reconcile each delta before exposing counters."""
     start, end = turn["rollout_byte_offset"], turn["rollout_end_byte_offset"]
     size = path.stat().st_size
@@ -82,7 +82,7 @@ def sample_turn(path, turn):
             if not first and not any(tag in prefix for tag in (
                     b'"type":"task_started"', b'"type":"task_complete"',
                     b'"type":"turn_aborted"', b'"type":"token_count"')):
-                if b'"type":"item_completed"' not in prefix or b'SKILL.md' not in raw:
+                if not collect_reads or b'"type":"item_completed"' not in prefix or b'SKILL.md' not in raw:
                     continue
             event = json.loads(raw)["payload"]
             kind = event["type"]
@@ -133,22 +133,22 @@ def desktop_home():
     return Path(os.environ.get("CODEX_HOME") or Path.home()/".codex").resolve()
 
 
-def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, only=None):
+def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, only=None, recover=False):
     """Only use the current thread or a previously observed, hash-checked locator."""
     if (not isinstance(session, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session)
             or not 1 <= limit <= 20):
         raise ValueError("Expected a current thread and 1 to 20 turns")
     if __name__ != "__main__":
-        from agentctl_data.daily import connect as journal, repository as origin
+        from agentctl_data.daily import connect as journal, resolve_project as origin, recovery_start as anchor
     else:
-        journal, origin = connect, repository
+        journal, origin, anchor = connect, resolve_project, recovery_start
     with closing(journal(folder)) as local:
         if not local.execute("SELECT 1 FROM desktop_projects WHERE slug=?", (slug,)).fetchone():
             return 0
         with closing(desktop_db(home/"state_5.sqlite")) as state:
             row = state.execute("SELECT rowid AS locator, cwd, rollout_path FROM threads "
                                 "WHERE id=? AND originator='Codex Desktop'", (session,)).fetchone()
-        if not row or origin(normalized_path(row["cwd"])) != slug:
+        if not row or origin(folder, normalized_path(row["cwd"])) != slug:
             return 0
         path = normalized_path(row["rollout_path"])
         if (not path.is_relative_to((home/"sessions").resolve(strict=True))
@@ -161,6 +161,10 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                 (session, limit)).fetchall()
         changed = 0
         digest = sha256(session.encode()).hexdigest()
+        private = "/" not in slug
+        since = anchor(local, slug, digest)
+        if private and since is None:
+            return 0
         for turn in turns:
             key = sha256(json.dumps([slug, session, turn["turn_id"]]).encode()).hexdigest()
             if only is not None and key not in only:
@@ -168,13 +172,19 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
             old = local.execute(
                 "SELECT t.via,t.state,t.input_tokens,u.sample FROM turns t LEFT JOIN desktop_usage u USING(id) "
                 "WHERE t.id=?", (key,)).fetchone()
-            if (not old and not import_turns) or (old and (old[0] == "exec" or old[2] is not None)):
+            if not old and recover:
+                if (turn["status"] not in ("completed", "interrupted") or type(turn["duration_ms"]) is not int
+                        or since is None or turn["started_at"] < since):
+                    continue
+            if private and not old and turn["started_at"] < since:
+                continue
+            if (not old and not (import_turns or recover)) or (old and (old[0] == "exec" or old[2] is not None)):
                 continue
             if old and old[3] and json.loads(old[3])["status"] == "verified":
                 changed += 1
                 continue
             try:
-                sample = sample_turn(path, turn)
+                sample = sample_turn(path, turn, collect_reads=not private)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 sample = dict(status="inconsistent", events=None, reads=None, usage=None)
             if sample["status"] == "verified":
@@ -186,9 +196,12 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                 local.execute("BEGIN IMMEDIATE")
                 if not local.execute("SELECT 1 FROM desktop_projects WHERE slug=?", (slug,)).fetchone():
                     break
+                if private and not local.execute("SELECT 1 FROM local_git").fetchone():
+                    break
                 if not old:
                     local.execute("INSERT OR IGNORE INTO turns VALUES (?,?,?,?,?,?,?,?,NULL,'started',NULL,NULL)",
-                                  (key, digest, "desktop", slug, None, "unknown", "[]", turn["started_at"]*1000))
+                                  (key, digest, "recovered" if recover else "desktop", slug, None,
+                                   "unknown", "[]", turn["started_at"]*1000))
                 if turn["status"] in ("completed", "interrupted") and type(turn["duration_ms"]) is int:
                     state_name = "stopped" if turn["status"] == "completed" else "interrupted"
                     local.execute("UPDATE turns SET state=?,elapsed_ms=? WHERE id=? AND state='started'",
@@ -206,6 +219,41 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                               (key, row["locator"], json.dumps(sample)))
             changed += 1
         return changed
+
+
+def recover_recent(folder, db, home):
+    """Independently heal a missed hook on report. Never enumerate Desktop threads."""
+    if __name__ != "__main__":
+        from agentctl_data.daily import resolve_project as resolve
+    else:
+        resolve = resolve_project
+    seen = set()
+    current = os.environ.get("CODEX_THREAD_ID")
+    if current:
+        try:
+            slug = resolve(folder, Path.cwd(), remember=True)
+            if slug:
+                sync_desktop(folder, home, slug, current, limit=8, recover=True)
+                seen.add(current)
+        except DESKTOP_ERRORS:
+            pass
+    rows = db.execute(
+        "SELECT u.locator,t.project,t.thread_hash FROM turns t JOIN desktop_usage u USING(id) "
+        "JOIN desktop_projects p ON p.slug=t.project ORDER BY t.started_ms DESC LIMIT 20").fetchall()
+    if not rows:
+        return
+    with closing(desktop_db(home/"state_5.sqlite")) as state:
+        for locator, slug, digest in rows:
+            if len(seen) >= 5:
+                break
+            row = state.execute("SELECT id FROM threads WHERE rowid=?", (locator,)).fetchone()
+            if not row or row[0] in seen or sha256(row[0].encode()).hexdigest() != digest:
+                continue
+            seen.add(row[0])
+            try:
+                sync_desktop(folder, home, slug, row[0], limit=8, recover=True)
+            except DESKTOP_ERRORS:
+                continue
 
 
 def refresh_pending(folder, db, home):

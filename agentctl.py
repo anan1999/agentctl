@@ -214,7 +214,8 @@ def execute(args):
         require("lead" not in cfg["roles"], "請先用 roles remove lead 移除與主代理重名的角色")
         for old in state["history"]:
             validate(old)
-        return dict(ok=True, home=str(home), rollback_depth=len(state["history"]))
+        return dict(ok=True, home=str(home), rollback_depth=len(state["history"]),
+                    daily=daily_setup.health(home/"daily-v1", daily_setup.desktop.desktop_home()))
     if cmd == "plan":
         plan = make_plan(args, cfg)
         if args.save:

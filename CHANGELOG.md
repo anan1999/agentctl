@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- Add opt-in local Git aliases, per-thread hook diagnostics and bounded Desktop recovery. See [daily setup](docs/daily.md).
+
 ## 0.10.0
 
 - Add opt-in Desktop turn reconciliation, local skill read evidence and bounded import with pending status. See the [upgrade steps](docs/daily.md).
