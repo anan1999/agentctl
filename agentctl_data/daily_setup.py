@@ -1,4 +1,5 @@
 """Explicit opt-in to a local daily recorder, without granting hook trust."""
+from contextlib import closing
 from hashlib import sha256
 import json
 import os
@@ -21,6 +22,11 @@ HOOK_TIMEOUT = 10 if os.name == "nt" else 3
 def commands(sub):
     daily_cmd = sub.add_parser("daily", help="Recognize registered projects and observe Codex turns")
     actions = daily_cmd.add_subparsers(dest="action", required=True)
+    actions.add_parser("doctor", help="Inspect the hook bundle and last observed version")
+    local = actions.add_parser("local-git", allow_abbrev=False)
+    switch = local.add_mutually_exclusive_group()
+    switch.add_argument("--enable", action="store_true")
+    switch.add_argument("--disable", action="store_true")
     register = actions.add_parser("register", allow_abbrev=False)
     register.add_argument("checkout", type=Path)
     register.add_argument("--skill", action="append", default=[])
@@ -127,14 +133,87 @@ def configure(folder, codex_home, apply, remove):
     return dict(result, applied=True)
 
 
+def health(folder, codex_home):
+    """Inspect installation and measured execution separately, without reconciling."""
+    script, source, _ = artifact(folder)
+    expected = sha256(source).hexdigest()
+    result = dict(version=daily.HOOK_VERSION, digest=expected, configuration="missing",
+                  script_matches=False, local_git=False, last_events={}, project=None,
+                  current_thread="unobserved", missing_recent=None, recovered=None,
+                  trust="check in Codex /hooks")
+    try:
+        preview = configure(folder, codex_home, False, False)
+        result["configuration"] = "current" if not preview["changed"] else "missing_or_old"
+        result["script_matches"] = (not script.is_symlink() and not script.parent.is_symlink()
+                                    and script.is_file() and script.read_bytes() == source)
+    except (ValueError, OSError, TypeError, AttributeError, KeyError):
+        result["configuration"] = "modified_or_invalid"
+    path = folder/"turns.sqlite3"
+    if not path.is_file():
+        return result
+    result["storage_bytes"] = path.stat().st_size
+    try:
+        with closing(desktop.desktop_db(path)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "hook_health" not in tables:
+                result["current_thread"] = "legacy_journal"
+                return result
+            result["local_git"] = bool(db.execute("SELECT 1 FROM local_git").fetchone())
+            if result["local_git"]:
+                daily.local_key(folder)
+            session = os.environ.get("CODEX_THREAD_ID")
+            if not session:
+                return result
+            digest = sha256(session.encode()).hexdigest()
+            for r in db.execute("SELECT * FROM hook_health WHERE thread_hash=?", (digest,)):
+                result["last_events"][r["event"]] = dict(
+                    version=r["version"], matches=r["digest"] == expected, seen_ms=r["seen_ms"],
+                    duration_ms=r["duration_ms"], status=r["status"])
+            submit = result["last_events"].get("UserPromptSubmit")
+            if submit:
+                result["current_thread"] = "last_submit_current" if submit["matches"] else "last_submit_outdated"
+            slug = daily.resolve_project(folder, Path.cwd())
+            result["project"] = slug
+            if not slug or not db.execute("SELECT 1 FROM desktop_projects WHERE slug=?", (slug,)).fetchone():
+                return result
+            result["recovered"] = db.execute(
+                "SELECT count(*) FROM turns WHERE thread_hash=? AND project=? AND via='recovered'",
+                (digest, slug)).fetchone()[0]
+            start = daily.recovery_start(db, slug, digest)
+            if start is None:
+                return result
+            with closing(desktop.desktop_db(codex_home/"thread_history_1.sqlite")) as history:
+                turns = history.execute("SELECT turn_id,status,started_at FROM thread_turns "
+                                        "WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 8", (session,)).fetchall()
+            missing = 0
+            for turn in turns:
+                if turn["status"] != "completed" or turn["started_at"] < start:
+                    continue
+                key = sha256(json.dumps([slug, session, turn[0]]).encode()).hexdigest()
+                record = db.execute("SELECT u.sample,t.input_tokens FROM turns t "
+                                    "LEFT JOIN desktop_usage u USING(id) WHERE t.id=?", (key,)).fetchone()
+                if not record or (record[1] is None and
+                                  (not record[0] or json.loads(record[0])["status"] != "verified")):
+                    missing += 1
+            result["missing_recent"] = missing if turns else None
+    except desktop.DESKTOP_ERRORS:
+        result["diagnostic"] = "local_evidence_unavailable"
+    return result
+
+
 def run(args):
     folder = args.home.expanduser().resolve() / "daily-v1"
+    if args.action == "doctor":
+        return health(folder, desktop.desktop_home())
+    if args.action == "local-git":
+        enabled = True if args.enable else False if args.disable else None
+        return dict(local_git=daily.local_policy(folder, enabled))
     if args.action == "hooks":
         return configure(folder, args.codex_home.expanduser(), args.apply, args.remove)
     if args.action == "register":
         return dict(registered=daily.register(folder, args.checkout.resolve(), args.skill, args.desktop))
     if args.action == "sync":
-        slug = daily.repository(Path.cwd())
+        slug = daily.resolve_project(folder, Path.cwd(), remember=True)
         try:
             count = desktop.sync_desktop(folder, desktop.desktop_home(), slug,
                                          os.environ.get("CODEX_THREAD_ID"), limit=args.limit, import_turns=True)
@@ -147,6 +226,7 @@ def run(args):
         from contextlib import closing
         with closing(daily.connect(folder)) as db, db:
             db.execute("DELETE FROM desktop_projects WHERE slug=?", (args.project,))
+            db.execute("DELETE FROM desktop_since WHERE slug=?", (args.project,))
             changed = db.execute("DELETE FROM projects WHERE slug=?", (args.project,)).rowcount
         return dict(removed=bool(changed))
     return daily.report(folder, args.limit)

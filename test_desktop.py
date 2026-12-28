@@ -123,3 +123,115 @@ class DesktopTests(unittest.TestCase):
         self.sync()
         self.assertEqual(self.row()["desktop"]["reads"], ["sample"])
         self.assertNotIn("private", json.dumps(self.row()))
+
+    def make_git(self, repo):
+        (repo/".git/objects").mkdir(parents=True)
+        (repo/".git/HEAD").write_text("ref: refs/heads/main\n")
+
+    def test_private_identity_without_remote_and_opt_out(self):
+        checkout = self.base/"Confidential-customer"
+        self.make_git(checkout)
+        self.assertIsNone(daily.resolve_project(self.folder, checkout))
+        daily.local_policy(self.folder, True)
+        alias = daily.resolve_project(self.folder, checkout)
+        self.assertRegex(alias, "^project-[a-f0-9]{24}$")
+        (checkout/"src").mkdir()
+        self.assertEqual(alias, daily.resolve_project(self.folder, checkout/"src"))
+        (checkout/".git/config").write_text('[remote "origin"]\nurl = ssh://private.internal/private/app')
+        self.assertEqual(alias, daily.resolve_project(self.folder, checkout))
+        self.assertEqual(daily.resolve_project(self.folder, self.repo), "demo/repo")
+        other = self.base/"other"
+        daily.local_policy(other, True)
+        self.assertNotEqual(alias, daily.resolve_project(other, checkout))
+        self.assertIsNone(daily.resolve_project(self.folder, self.base))
+        event = dict(self.event, cwd=str(checkout))
+        with patch.dict(os.environ, CODEX_HOME=str(self.home)):
+            result = daily.observe(self.folder, event, lambda _: ("standard",))
+        self.assertIn(alias, str(result))
+        self.assertEqual(self.row()["recommended"], ["safe-change"])
+        for private in [b"Confidential-customer", b"private.internal", b"private/app"]:
+            self.assertNotIn(private, (self.folder/"turns.sqlite3").read_bytes())
+        daily.local_policy(self.folder, False)
+        self.assertIsNone(daily.resolve_project(self.folder, checkout))
+        self.assertEqual(daily.observe(self.folder, dict(event, turn_id="new"), None), {})
+        daily.local_policy(self.folder, True)
+        self.assertEqual(alias, daily.resolve_project(self.folder, checkout))
+
+    def test_worktree_alias_and_nested_boundary(self):
+        self.make_git(self.repo)
+        (self.repo/".git/config").write_text("[core]")
+        daily.local_policy(self.folder, True)
+        alias = daily.resolve_project(self.folder, self.repo)
+        linked = self.base/"linked"
+        linked.mkdir()
+        link = self.repo/".git/worktrees/x"
+        link.mkdir(parents=True)
+        (linked/".git").write_text("gitdir: "+str(link))
+        (link/"gitdir").write_text(str(linked/".git"))
+        (link/"commondir").write_text("../..")
+        self.assertEqual(alias, daily.resolve_project(self.folder, linked))
+        self.make_git(linked/"nested")
+        self.assertNotEqual(alias, daily.resolve_project(self.folder, linked/"nested"))
+
+    def test_recovery_scoped_idempotent_and_no_fake_trigger(self):
+        # A legacy installation can recover since the first observed turn.
+        with closing(daily.connect(self.folder)) as db, db:
+            db.execute("DELETE FROM desktop_since")
+        self.sync()
+        prefix = self.path.read_bytes()
+        turn = (self.start + counts(3) + self.end).replace("t1", "lost")
+        self.path.write_bytes(prefix + turn.encode())
+        with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+            db.execute("INSERT INTO thread_turns VALUES ('s1','lost','completed',120,456,?,?,2)",
+                       (len(prefix), self.path.stat().st_size))
+        with patch.dict(os.environ, CODEX_HOME=str(self.home), CODEX_THREAD_ID="s1"), \
+                patch.object(Path, "cwd", return_value=self.repo):
+            before = daily_setup.health(self.folder, self.home)
+            self.assertEqual(before["missing_recent"], 1)
+            for _ in range(2):
+                doc = daily.report(self.folder)
+                self.assertEqual(doc["schema"], "agentctl.daily.v3")
+                caught, original = doc["turns"]
+                self.assertEqual(caught["via"], "recovered")
+                self.assertEqual(caught["desktop"]["usage"], usage(1))
+                self.assertEqual(caught["recommended"], [])
+                self.assertEqual(original["via"], "desktop")
+            self.assertEqual(daily_setup.health(self.folder, self.home)["missing_recent"], 0)
+
+    def test_automatic_anonymous_recovery_respects_activation_time(self):
+        self.make_git(self.repo)
+        (self.repo/".git/config").write_text('[remote "origin"]\nurl = https://github.com/private/never-save')
+        with patch.object(daily.time, "time", return_value=101):
+            daily.local_policy(self.folder, True)
+        alias = daily.resolve_project(self.folder, self.repo, remember=True)
+        self.assertEqual(desktop.sync_desktop(self.folder, self.home, alias, "s1", recover=True), 0)
+        item = dict(type="CommandExecution", status="completed", exit_code=0,
+                    command=["pwsh", "-Command", 'Get-Content "$HOME/.codex/skills/private-skill/SKILL.md"'],
+                    aggregated_output="---\nname: private-skill\n---\nsecret")
+        self.history(self.start + line("item_completed", item=item) + counts(1) + self.end)
+        with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+            db.execute("UPDATE thread_turns SET started_at=200")
+        with patch.dict(os.environ, CODEX_HOME=str(self.home)):
+            daily.observe(self.folder, dict(self.event, turn_id="new"), lambda _: ("standard",))
+        recovered = daily.report(self.folder, refresh=False)["turns"][-1]
+        self.assertEqual(recovered["via"], "recovered")
+        self.assertFalse(recovered["desktop"]["reads"])
+        self.assertEqual(recovered["desktop"]["usage"], usage(1))
+        self.assertNotIn(b"private-skill", (self.folder/"turns.sqlite3").read_bytes())
+        self.assertNotIn(b"never-save", (self.folder/"turns.sqlite3").read_bytes())
+
+    def test_installed_bundle_health_compares_actual_script(self):
+        daily_setup.configure(self.folder, self.home, True, False)
+        script, _, _ = daily_setup.artifact(self.folder)
+        env = dict(os.environ, CODEX_HOME=str(self.home), CODEX_THREAD_ID="s1")
+        with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=self.repo):
+            before = daily_setup.health(self.folder, self.home)
+            self.assertEqual(before["current_thread"], "unobserved")
+            self.assertTrue(before["script_matches"])
+            subprocess.run([sys.executable, "-I", "-S", "-B", str(script)], env=env,
+                           input=json.dumps(self.event).encode(), capture_output=True, check=True, timeout=20)
+            after = daily_setup.health(self.folder, self.home)
+            self.assertEqual(after["current_thread"], "last_submit_current")
+            self.assertTrue(after["last_events"]["UserPromptSubmit"]["matches"])
+            script.write_text("changed")
+            self.assertFalse(daily_setup.health(self.folder, self.home)["script_matches"])
