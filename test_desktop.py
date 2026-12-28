@@ -100,6 +100,34 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(self.row()["desktop"]["status"], status)
             self.assertIsNone(self.row()["desktop"]["usage"])
 
+    def test_context_size_after_compaction_is_not_usage(self):
+        marker = '{"type":"compacted","payload":{}}\n'
+        size = line("token_count", info=dict(last_token_usage=dict(usage(0), total_tokens=321),
+                                             total_token_usage=usage(1)))
+        prefix = self.start + counts(1) + marker + line("thread_settings_applied") + size
+        self.history(prefix, completed=False)
+        self.sync()
+        self.assertEqual(self.row()["desktop"]["status"], "pending")
+        self.history(prefix + counts(2) + self.end)
+        self.sync()
+        sample = self.row()["desktop"]
+        self.assertEqual((sample["status"], sample["events"], sample["usage"]), ("verified", 2, usage(2)))
+
+    def test_compaction_exception_is_single_use_and_requires_unchanged_totals(self):
+        marker = '{"type":"compacted","payload":{}}\n'
+        def snapshot(n):
+            return line("token_count", info=dict(last_token_usage=dict(usage(0), total_tokens=321),
+                                                 total_token_usage=usage(n)))
+        for part in [snapshot(1), marker + snapshot(2), marker + counts(1),
+                     marker + snapshot(1) * 2, marker + counts(2) + snapshot(2),
+                     marker + snapshot(1) + counts(3)]:
+            with self.subTest(part=part):
+                self.history(self.start + counts(1) + part + self.end)
+                self.sync()
+                sample = self.row()["desktop"]
+                self.assertEqual(sample["status"], "inconsistent")
+                self.assertIsNone(sample["usage"])
+
     def test_explicit_permission_origin_and_path(self):
         with closing(daily.connect(self.folder)) as db, db:
             db.execute("DELETE FROM desktop_projects")
