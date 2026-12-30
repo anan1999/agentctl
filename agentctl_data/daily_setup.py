@@ -8,10 +8,11 @@ import re
 import shlex
 import sys
 import tempfile
+import time
 from uuid import uuid4
 
 import routing
-from agentctl_data import daily, desktop
+from agentctl_data import daily, desktop, weekly
 from harness_v1 import read_json
 
 LABEL = "agentctl daily v1"
@@ -35,6 +36,8 @@ def commands(sub):
     sync.add_argument("--limit", type=int, default=2)
     forget = actions.add_parser("unregister")
     forget.add_argument("project")
+    weeks = actions.add_parser("weekly", help="Compare UTC ISO weeks and refresh private Markdown")
+    weeks.add_argument("--week", help="ISO week, e.g. 2026-W52 (default: current UTC week)")
     report = actions.add_parser("report")
     report.add_argument("--limit", type=int, default=100)
     hooks = actions.add_parser("hooks", allow_abbrev=False)
@@ -56,7 +59,7 @@ def command(argv):
 def artifact(folder):
     # No imports from the active checkout, including when launched in untrusted directories.
     source = "\n\n".join(Path(module.__file__).read_text(encoding="utf-8")
-                         for module in (routing, desktop, daily)).encode()
+                         for module in (routing, desktop, weekly, daily)).encode()
     digest = sha256(source).hexdigest()
     script = folder / digest / "codex_daily.py"
     return script, source, command([sys.executable, "-I", "-S", "-B", str(script)])
@@ -125,9 +128,17 @@ def configure(folder, codex_home, apply, remove):
     with tempfile.NamedTemporaryFile(dir=codex_home, delete=False) as temp:
         temp.write(payload)
     try:
-        if target.is_symlink() or (target.read_bytes() if target.exists() else None) != original:
-            raise ValueError("Hooks changed during installation")
-        os.replace(temp.name, target)
+        # An open Windows file handle can briefly prevent an atomic rename.
+        for attempt in range(4):
+            if target.is_symlink() or (target.read_bytes() if target.exists() else None) != original:
+                raise ValueError("Hooks changed during installation")
+            try:
+                os.replace(temp.name, target)
+                break
+            except PermissionError as exc:
+                if attempt == 3 or getattr(exc, "winerror", None) not in (5, 32):
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     finally:
         Path(temp.name).unlink(missing_ok=True)
     return dict(result, applied=True)
@@ -158,6 +169,10 @@ def health(folder, codex_home):
             if "hook_health" not in tables:
                 result["current_thread"] = "legacy_journal"
                 return result
+            result["journal"] = dict(db.execute(
+                "SELECT COALESCE(json_extract(u.sample,'$.status'), "
+                "CASE WHEN t.input_tokens IS NULL THEN 'unavailable' ELSE 'cli' END), count(*) "
+                "FROM turns t LEFT JOIN desktop_usage u USING(id) GROUP BY 1"))
             result["local_git"] = bool(db.execute("SELECT 1 FROM local_git").fetchone())
             if result["local_git"]:
                 daily.local_key(folder)
@@ -193,7 +208,7 @@ def health(folder, codex_home):
                 record = db.execute("SELECT u.sample,t.input_tokens FROM turns t "
                                     "LEFT JOIN desktop_usage u USING(id) WHERE t.id=?", (key,)).fetchone()
                 if not record or (record[1] is None and
-                                  (not record[0] or json.loads(record[0])["status"] != "verified")):
+                                  (not record[0] or json.loads(record[0])["status"] not in ("verified", "reconciled"))):
                     missing += 1
             result["missing_recent"] = missing if turns else None
     except desktop.DESKTOP_ERRORS:
@@ -223,10 +238,14 @@ def run(args):
             raise ValueError("No matching turns. Check the registered origin, --desktop opt-in and current thread.")
         return dict(processed=count)
     if args.action == "unregister":
-        from contextlib import closing
         with closing(daily.connect(folder)) as db, db:
             db.execute("DELETE FROM desktop_projects WHERE slug=?", (args.project,))
             db.execute("DELETE FROM desktop_since WHERE slug=?", (args.project,))
             changed = db.execute("DELETE FROM projects WHERE slug=?", (args.project,)).rowcount
         return dict(removed=bool(changed))
+    if args.action == "weekly":
+        weekly.week_start(args.week)
+        daily.report(folder, 1)
+        with closing(daily.connect(folder)) as db:
+            return weekly.publish_weeks(folder, db, args.week)
     return daily.report(folder, args.limit)

@@ -17,7 +17,7 @@ SCHEMA = "agentctl.daily.v1"
 
 
 LOCAL_ID = r"project-[0-9a-f]{24}"
-HOOK_VERSION = "1.6"
+HOOK_VERSION = "1.7"
 
 
 def recovery_start(db, slug, digest):
@@ -193,6 +193,7 @@ def connect(folder):
             recommended TEXT NOT NULL, started_ms INTEGER NOT NULL, elapsed_ms INTEGER,
             state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER);
         CREATE TABLE IF NOT EXISTS desktop_projects (slug TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS usage_review (id TEXT PRIMARY KEY, previous_total INTEGER);
         CREATE TABLE IF NOT EXISTS desktop_usage (id TEXT PRIMARY KEY, locator INTEGER NOT NULL, sample TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS desktop_since (slug TEXT PRIMARY KEY, enabled_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS local_git (id INTEGER PRIMARY KEY, enabled_at INTEGER NOT NULL);
@@ -238,6 +239,12 @@ def observe(folder, event, classify):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, RecursionError):
         status = "reconcile_unavailable"
     try:
+        if __name__ == "__main__":
+            try:
+                with closing(connect(folder)) as db:
+                    publish_weeks(folder, db)
+            except (OSError, ValueError, sqlite3.Error):
+                status = "weekly_unavailable"
         touch(folder, event, start, status)
     except (OSError, sqlite3.Error):
         pass
@@ -306,7 +313,7 @@ def completed_exec(folder, session, model, level, started_ms, counts):
 
 
 def report(folder, limit=100, *, refresh=True):
-    from agentctl_data import desktop
+    from agentctl_data import desktop, weekly
     if not 1 <= limit <= 1000:
         raise ValueError("Limit must be between 1 and 1000")
     rows = []
@@ -319,6 +326,7 @@ def report(folder, limit=100, *, refresh=True):
                     desktop.refresh_pending(folder, db, desktop.desktop_home())
                 except desktop.DESKTOP_ERRORS:
                     pass  # Keep the prior pending status. Never infer usage.
+                weekly.publish_weeks(folder, db)
             projects = [r[0] for r in db.execute("SELECT slug FROM projects ORDER BY slug")]
             for r in db.execute("SELECT * FROM turns ORDER BY started_ms DESC,id LIMIT ?", (limit,)):
                 item = dict(r)
@@ -332,6 +340,8 @@ def report(folder, limit=100, *, refresh=True):
     if any(anonymous(p) for p in projects) or any(
             anonymous(r["project"]) or r["via"] == "recovered" for r in rows):
         schema = "agentctl.daily.v3"
+    if any(r.get("desktop", {}).get("status") in ("partial", "reconciled") for r in rows):
+        schema = "agentctl.daily.v4"
     return dict(schema=schema, harness="codex", projects=projects, turns=rows)
 
 

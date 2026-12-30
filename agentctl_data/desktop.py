@@ -53,7 +53,7 @@ def read_evidence(item):
     return matches
 
 
-def sample_turn(path, turn, *, collect_reads=True):
+def sample_turn(path, turn, *, collect_reads=True, session=None, prior=None):
     """Prove the boundaries and reconcile each delta before exposing counters."""
     start, end = turn["rollout_byte_offset"], turn["rollout_end_byte_offset"]
     size = path.stat().st_size
@@ -61,7 +61,12 @@ def sample_turn(path, turn, *, collect_reads=True):
     if not (0 <= start < stop <= size and stop - start <= MAX_TURN):
         raise ValueError("Unusable turn range")
     count = 0
-    previous = None
+    previous = previous_delta = None
+    # A second stream includes responses for context compaction. It must start
+    # at zero and reconcile all five turn counters at every unique response.
+    records, responses, deltas, compacted_at = [], set(), [], set()
+    record_total = (0,) * len(COUNTERS)
+    duplicate = False
     after_compaction = False
     sums = [0] * len(COUNTERS)
     reads = set()
@@ -72,14 +77,38 @@ def sample_turn(path, turn, *, collect_reads=True):
         while stream.tell() < stop:
             first = stream.tell() == start
             raw = stream.readline(min(MAX_LINE + 1, stop - stream.tell()))
+            # Compaction snapshots can embed a very large replacement history.
+            # Inspect only its envelope, drain within the same bounded turn.
+            if not first and re.match(
+                    rb'^\{(?:"timestamp":"[0-9T:Z.+-]+",)?(?:"ordinal":[0-9]+,)?"type":"compacted"[,}]', raw):
+                while raw and not raw.endswith(b"\n"):
+                    raw = stream.readline(min(65536, stop - stream.tell()))
+                if not raw:
+                    raise ValueError("Truncated compaction")
+                after_compaction = True
+                compacted_at.add(len(records) - 1)
+                continue
             if not raw or len(raw) > MAX_LINE or not raw.endswith(b"\n"):
                 raise ValueError("Truncated desktop event")
             # Ignore prompts, responses and tool output unrelated to skill reads.
             if b'"type":"event_msg"' not in raw[:160]:
                 if first:
                     raise ValueError("Missing start")
-                if b'"type":"compacted"' in raw[:160] and json.loads(raw).get("type") == "compacted":
-                    after_compaction = True
+                if session and b'"type":"token_usage_record"' in raw[:160]:
+                    data = json.loads(raw)
+                    if data.get("type") != "token_usage_record":
+                        continue
+                    record = data["payload"]
+                    rid = record["response_id"]
+                    if (record["turn_id"] != turn["turn_id"] or record["thread_id"] != session
+                            or not isinstance(rid, str) or not 0 < len(rid) <= 256 or rid in responses):
+                        raise ValueError("Unverified response identity")
+                    usage = vector(record["usage"])
+                    record_total = tuple(a+b for a, b in zip(record_total, usage))
+                    if record_total != vector(record["turn_token_usage"]):
+                        raise ValueError("Discontinuous turn records")
+                    responses.add(rid)
+                    records.append(usage)
                 continue
             prefix = raw[:220]
             if not first and not any(tag in prefix for tag in (
@@ -117,19 +146,43 @@ def sample_turn(path, turn, *, collect_reads=True):
                             and 0 < values[-1] < 2**63):
                         continue
                 last = vector(delta)
+                if total == previous and last == previous_delta:
+                    duplicate = True
+                    continue
+                previous_delta = last
+                deltas.append(last)
                 if (any(a < b for a, b in zip(total, last)) or
                         (previous is not None and tuple(a-b for a, b in zip(total, previous)) != last)):
                     raise ValueError("Discontinuous or duplicate counters")
                 sums = [a + b for a, b in zip(sums, last)]
                 previous = total
                 count += 1
-    status = "pending"
-    if turn["status"] == "completed" and terminal == "task_complete" and end is not None:
-        status = "verified" if count and not incomplete else "missing"
-    elif turn["status"] not in ("completed", "inProgress") or terminal == "turn_aborted":
-        status = "interrupted"
+    complete = turn["status"] == "completed" and terminal == "task_complete" and end is not None
+    aborted = turn["status"] == "interrupted" and terminal == "turn_aborted" and end is not None
+    status = "pending" if turn["status"] in ("completed", "inProgress") else "interrupted"
+    if max(sums) >= 2**63:
+        raise ValueError("Usage overflow")
+    if duplicate and not records:
+        raise ValueError("Uncorroborated duplicate")
+    if complete or aborted:
+        status = "missing" if complete else "interrupted"
+        if prior and (prior["events"] != count or vector(prior["usage"]) != tuple(sums)):
+            raise ValueError("Earlier sample changed")
+        repaired = duplicate or incomplete or len(records) > count
+        if records:
+            # Match the entire event stream, allowing an extra response only
+            # immediately before an explicit compaction. Never sum both streams.
+            if deltas and records != deltas and (
+                    [x for i, x in enumerate(records) if i not in compacted_at] != deltas):
+                raise ValueError("Conflicting response and event streams")
+            if prior and not deltas:
+                raise ValueError("Cannot replace earlier evidence")
+            sums, count = record_total, len(records)
+            incomplete = False
+        if count and not incomplete:
+            status = ("reconciled" if repaired else "verified") if complete else "partial"
     return dict(status=status, events=count, reads=sorted(reads)[:32],
-                usage=dict(zip(COUNTERS, sums)) if status == "verified" else None)
+                usage=dict(zip(COUNTERS, sums)) if status in ("verified", "reconciled", "partial") else None)
 
 
 def normalized_path(value):
@@ -166,13 +219,22 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
         if (not path.is_relative_to((home/"sessions").resolve(strict=True))
                 or not path.name.endswith("-" + session + ".jsonl")):
             raise ValueError("Unexpected Desktop session file")
+        digest = sha256(session.encode()).hexdigest()
+        # The history index can lag behind Interrupt. Retain a checked local
+        # locator for existing hook rows so a later report can find them.
+        with local:
+            local.execute(
+                "INSERT OR IGNORE INTO desktop_usage SELECT t.id,?,? FROM turns t "
+                "JOIN desktop_projects p ON p.slug=t.project WHERE t.thread_hash=? AND t.project=? "
+                "AND t.via='hook' AND t.input_tokens IS NULL AND NOT EXISTS "
+                "(SELECT 1 FROM desktop_usage u WHERE u.id=t.id) ORDER BY t.started_ms DESC LIMIT 20",
+                (row["locator"], json.dumps(dict(status="pending", events=0, reads=[], usage=None)), digest, slug))
         with closing(desktop_db(home/"thread_history_1.sqlite")) as history:
             turns = history.execute(
                 "SELECT turn_id,status,started_at,duration_ms,rollout_byte_offset,rollout_end_byte_offset "
                 "FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT ?",
                 (session, limit)).fetchall()
         changed = 0
-        digest = sha256(session.encode()).hexdigest()
         private = "/" not in slug
         since = anchor(local, slug, digest)
         if private and since is None:
@@ -192,14 +254,21 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                 continue
             if (not old and not (import_turns or recover)) or (old and (old[0] == "exec" or old[2] is not None)):
                 continue
-            if old and old[3] and json.loads(old[3])["status"] == "verified":
+            saved = json.loads(old[3]) if old and old[3] else {}
+            prior = saved if saved.get("status") == "verified" else None
+            if saved.get("status") in ("reconciled", "partial") or (prior and local.execute(
+                    "SELECT 1 FROM usage_review WHERE id=?", (key,)).fetchone()):
                 changed += 1
                 continue
             try:
-                sample = sample_turn(path, turn, collect_reads=not private)
+                sample = sample_turn(path, turn, collect_reads=not private, session=session, prior=prior)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 sample = dict(status="inconsistent", events=None, reads=None, usage=None)
-            if sample["status"] == "verified":
+            if sample["status"] == "verified" and saved.get("status") in ("missing", "inconsistent"):
+                sample["status"] = "reconciled"
+            if prior and sample["status"] not in ("verified", "reconciled"):
+                continue
+            if sample["status"] in ("verified", "reconciled"):
                 if old and old["state"] == "interrupted":
                     sample.update(status="interrupted", usage=None)
                 elif type(turn["duration_ms"]) is not int and (not old or old["state"] == "started"):
@@ -222,13 +291,27 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                 target = local.execute("SELECT state,input_tokens FROM turns WHERE id=?", (key,)).fetchone()
                 if target["input_tokens"] is not None:
                     continue
-                if target["state"] == "interrupted":
+                if sample["status"] in ("verified", "reconciled") and target["state"] == "started":
+                    sample.update(status="pending", usage=None)
+                if sample["status"] == "partial" and target["state"] != "interrupted":
+                    sample.update(status="interrupted", usage=None)
+                if target["state"] == "interrupted" and sample["status"] != "partial":
                     sample.update(status="interrupted", usage=None)
                     if sample["events"] is None:
                         sample["status"] = "inconsistent"
-                local.execute("INSERT INTO desktop_usage VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                              "sample=excluded.sample WHERE json_extract(desktop_usage.sample,'$.status')!='verified'",
-                              (key, row["locator"], json.dumps(sample)))
+                if prior:
+                    # Compare-and-swap and preserve the old aggregate for an upgrade audit.
+                    if sample["status"] == "reconciled":
+                        local.execute("UPDATE desktop_usage SET sample=? WHERE id=? AND sample=?",
+                                      (json.dumps(sample), key, old[3]))
+                else:
+                    local.execute("INSERT INTO desktop_usage VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                                  "sample=excluded.sample WHERE json_extract(desktop_usage.sample,'$.status') "
+                                  "NOT IN ('verified','reconciled','partial')",
+                                  (key, row["locator"], json.dumps(sample)))
+                if sample["status"] in ("verified", "reconciled"):
+                    local.execute("INSERT OR IGNORE INTO usage_review VALUES (?,?)",
+                                  (key, prior["usage"]["total_tokens"] if prior else None))
             changed += 1
         return changed
 
@@ -271,7 +354,8 @@ def recover_recent(folder, db, home):
 def refresh_pending(folder, db, home):
     pending = db.execute(
         "SELECT u.locator,t.project,t.thread_hash,t.id FROM desktop_usage u JOIN turns t USING(id) "
-        "JOIN desktop_projects p ON p.slug=t.project WHERE json_extract(u.sample,'$.status')='pending' "
+        "JOIN desktop_projects p ON p.slug=t.project WHERE json_extract(u.sample,'$.status') "
+        "IN ('pending','missing','inconsistent','interrupted') "
         "ORDER BY t.started_ms DESC LIMIT 20").fetchall()
     if not pending:
         return
@@ -282,7 +366,10 @@ def refresh_pending(folder, db, home):
         for (locator, slug, digest), keys in grouped.items():
             row = state.execute("SELECT id FROM threads WHERE rowid=?", (locator,)).fetchone()
             if row and sha256(row[0].encode()).hexdigest() == digest:
-                sync_desktop(folder, home, slug, row[0], limit=20, only=keys)
+                try:
+                    sync_desktop(folder, home, slug, row[0], limit=20, only=keys)
+                except DESKTOP_ERRORS:
+                    continue
 
 
 DESKTOP_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, RecursionError)

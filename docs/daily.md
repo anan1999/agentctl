@@ -2,6 +2,25 @@
 
 Recognize a registered GitHub project, suggest up to four local skills and keep a private per-turn journal. This optional integration runs on demand. It never calls a model, launches an adapter, grants trust or changes billing. It does not enforce a spending limit on Codex itself. Use [protected dispatch](budget.md) when you need a preflight.
 
+## Phase 1.7 · Weekly usage and reconciliation
+
+```sh
+anan-agentctl daily doctor
+anan-agentctl daily weekly
+anan-agentctl daily weekly --week 2026-W53
+```
+
+Each eligible hook and daily report refreshes private Markdown in `<agentctl home>/daily-v1/weekly/YYYY-Www.md` for the current and previous active ISO weeks. The command returns JSON for a selected week and its predecessor. Weeks start Monday at 00:00 UTC and use the turn start time. The report reads the full week of local summaries, independent of the daily export limit. After inactivity the next event updates the report. There is no scheduled process, upload or extra model call. Use the week option to regenerate older weeks. Keep this generated directory private.
+
+- Completed coverage divides measured stopped turns by all stopped turns. Mean tokens use measured stopped turns. Cache share uses only input counters with cache detail.
+- An interrupted turn needs a matching abort boundary and consistent counters for `partial` usage. Partial tokens are a lower bound, listed separately from completed totals. An interruption without counters remains unknown.
+- A `reconciled` turn has completed usage confirmed after a discrepancy or an earlier gap. A `recovered` row describes how a missing turn entered the journal. The two can overlap. Count the final value once.
+- Skill matching uses completed named turns with read evidence and suggestions. A match means at least one suggested file was observed. Task mix, partial weeks and coverage can differ. Without paired trials, `savings_tokens` is null.
+
+The observer checks response IDs, thread and turn identity and all five running turn counters. Exact repeated usage events need corroboration. A compaction-only response may appear in the response stream alone. The streams are compared and never added together. On upgrade, a previously verified sample can be corrected only after reproducing its original event count and token vector. The previous total stays in the private journal. A conflicting stream, missing locator or unavailable transcript can leave usage unknown. No scan of all conversations is performed.
+
+Update both report readers before enabling the new bundle. Remove the previous exact hooks with that installation, preview the new commands, apply them and review the three entries in Codex. A live thread can retain an older command until reopened.
+
 ## Phase 1.6 · Local Git and hook health
 
 ```sh
@@ -17,7 +36,7 @@ The alias uses HMAC-SHA256 over the normalized local root and a random key in th
 
 The doctor separates script integrity, expected command configuration, and the last observed runtime version for this thread. It reports handler time without shell startup. Trust is managed by Codex. The stable group label is independent of the version. A thread that began with older hooks might need reopening. An unobserved or outdated submit does not establish which client command timed out. A missing count is unknown when the Desktop evidence cannot be checked.
 
-On a successful lifecycle event the observer checks at most eight recent turns in that Desktop thread. A report independently checks the current thread when available and up to five total threads using recent verified local locators. It does not enumerate all chats. The start bound is the opt-in time for local aliases and new named registrations. Legacy named installations use same-thread evidence or the new local opt-in. A missing terminal row with usable boundaries can be recovered once. Existing verified samples are retained. Missing or inconsistent counters do not contribute to totals. Without a subsequent event or report, no reconciliation runs.
+On a successful lifecycle event the observer checks at most eight recent turns in that Desktop thread. A report independently checks the current thread when available and up to five total threads using recent verified local locators. It does not enumerate all chats. The start bound is the opt-in time for local aliases and new named registrations. Legacy named installations use same-thread evidence or the new local opt-in. A missing terminal row with usable boundaries can be recovered once. Existing verified samples are retained unless the upgrade proof above succeeds. Missing or inconsistent counters do not contribute to totals. Without a subsequent event or report, no reconciliation runs.
 
 A v3 report adds aliases and `via: recovered`. Recovered rows have no invented recommendations. The v1 and v2 formats still apply to earlier data. Older gaps beyond the automatic window require scoped sync where consent allows it. There is no automatic deletion or new background service.
 
@@ -71,11 +90,11 @@ The three lifecycle commands perform local checks on demand. Registration withou
 
 Desktop mode uses the local Codex state and thread history indexes to find the matching Desktop session and turn offsets. It reads only scoped ranges under the local sessions directory, ignoring prompts and answers. For file read evidence it inspects successful command metadata and checks for a matching SKILL.md header in returned output. This is a lower bound, not an execution or quality signal. The journal retains counter summaries, up to 32 observed skill names and a local database row locator. It does not copy transcript text or persist raw thread IDs. Treat the journal and exports as private.
 
-The [Codex hook contract](https://developers.openai.com/codex/hooks/) does not guarantee a stable transcript format. This adapter supports the tested state_5, thread_history_1 and compact JSONL layout. A turn must start and end with its own ID. Every available event must reconcile with its predecessor within the turn. After an explicit compaction marker, the first token event can contain a positive context size with zero input, output, cached and reasoning tokens. The reader skips this snapshot only if all five cumulative counters are unchanged from a preceding event in the same turn. Cached input and reasoning output are subsets. A missing database, changed format, incomplete projection, inconsistent counters, turn over 64 MiB or line over 4 MiB can leave a turn unmeasured. Do not infer account spend or assume coverage outside the report.
+The [Codex hook contract](https://developers.openai.com/codex/hooks/) does not guarantee a stable transcript format. This adapter supports the tested state_5, thread_history_1 and compact JSONL layout. A turn must start and end with its own ID. Every available event must reconcile with its predecessor within the turn. After an explicit compaction marker, the first token event can contain a positive context size with zero input, output, cached and reasoning tokens. The reader skips this snapshot only if all five cumulative counters are unchanged from a preceding event in the same turn. Cached input and reasoning output are subsets. A missing database, changed format, incomplete projection, inconsistent counters, turn over 64 MiB or ordinary event line over 4 MiB can leave a turn unmeasured. Do not infer account spend or assume coverage outside the report.
 
-The next submit or report revisits pending samples, including a Stop that ran before the final token event. Reports revisit at most 20 recent pending records using verified local locators. Explicit sync uses the current CODEX_THREAD_ID, never a directory-wide history scan. It imports at most 20 recent turns. Repeated imports share the same journal key. Imported turns have `via: desktop` and no inferred recommendations. A real recorded hook retains `via: hook`.
+The next submit or report revisits pending samples, including a Stop that ran before the final token event. Reports also revisit up to 20 recent pending, missing, inconsistent or interrupted samples using verified local locators. Oversized compaction histories are skipped in bounded chunks within the same 64 MiB turn limit. Explicit sync uses the current CODEX_THREAD_ID, never a directory-wide history scan. It imports at most 20 recent turns. Repeated imports share the same journal key. Imported turns have `via: desktop` and no inferred recommendations. A real recorded hook retains `via: hook`.
 
-Desktop data uses `agentctl.daily.v2` or the v3 extension described above. Use `desktop.usage` only for `verified` samples. Other statuses are `pending`, `missing`, `interrupted` and `inconsistent`. Existing v1 rows keep their top-level usage fields. [Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/DAILY.md) groups by project, UTC date and ISO week. [skillctl](https://github.com/anan1999/skillctl/blob/main/docs/daily.md) shows observed reads separately from suggestions.
+The v4 extension adds `reconciled` and `partial`. Use `desktop.usage` for completed `verified` or `reconciled` samples and keep `partial` values separate. Earlier schemas remain readable. Other statuses are `pending`, `missing`, `interrupted` and `inconsistent`. Existing v1 rows keep their top-level usage fields. [Token Lab](https://github.com/anan1999/codex-token-lab/blob/main/DAILY.md) groups by project, UTC date and ISO week. [skillctl](https://github.com/anan1999/skillctl/blob/main/docs/daily.md) shows observed reads separately from suggestions.
 
 ## Roll back
 

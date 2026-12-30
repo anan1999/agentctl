@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- Separate interrupted usage, reconcile response counters and publish private [weekly reports](docs/daily.md) on local activity.
+
 ## 0.11.1
 
 - Keep Desktop usage measurable across context compaction without counting a context snapshot as additional usage.
