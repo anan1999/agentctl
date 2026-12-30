@@ -132,6 +132,24 @@ class TrackingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke("stats", "--days", "0")
 
+    def test_atomic_plan_update_tolerates_brief_windows_lock(self):
+        path = self.save_plan("locked", ("reviewer", 1))
+        replace = tracking.os.replace
+        calls = []
+
+        def transient(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                error = PermissionError()
+                error.winerror = 5
+                raise error
+            replace(source, target)
+
+        with patch.object(tracking.os, "replace", side_effect=transient):
+            tracking._write_plan(path, {"id": "locked"})
+        self.assertEqual(calls, [path, path])
+        self.assertEqual(json.loads(path.read_text()), {"id": "locked"})
+
     def test_writes_are_exclusive_per_plan_and_atomic_on_failure(self):
         path = self.save_plan("locked", ("reviewer", 1))
         self.save_plan("other", ("reviewer", 1))

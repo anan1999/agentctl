@@ -210,6 +210,7 @@ class DesktopTests(unittest.TestCase):
         self.sync()
         with closing(daily.connect(self.folder)) as db, db:
             db.execute("DELETE FROM usage_review")
+            db.execute("DELETE FROM protected_reviews")
         marker = '{"type":"compacted","payload":{"history":"' + "x"*3000 + '"}}\n'
         self.history(self.start + self.record(1) + counts(1) + self.record(2) + marker
                      + self.record(3) + counts(2) + self.end)
@@ -221,6 +222,36 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT previous_total FROM usage_review").fetchone()[0], 214)
         self.sync()
         self.assertEqual(self.row()["desktop"]["events"], 3)
+
+    def legacy_write(self, status):
+        # Use the actual 1.6 conflict predicate through an independent connection.
+        with closing(sqlite3.connect(self.folder/"turns.sqlite3")) as db, db:
+            sample = dict(status=status, events=1, reads=[], usage=usage(1) if status == "verified" else None)
+            db.execute("INSERT INTO desktop_usage VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                       "sample=excluded.sample WHERE json_extract(desktop_usage.sample,'$.status')!='verified'",
+                       (self.row()["id"], 1, json.dumps(sample)))
+
+    def test_delayed_legacy_writer_cannot_erase_partial_usage(self):
+        self.interrupt(counts(1) + counts(2))
+        self.legacy_write("interrupted")
+        self.assertEqual(self.row()["desktop"]["status"], "partial")
+        self.assertEqual(self.row()["desktop"]["usage"], usage(2))
+
+    def test_recheck_pre_guard_baseline_and_block_legacy_upsert(self):
+        self.history(self.start + counts(1) + self.end)
+        self.sync()
+        with closing(daily.connect(self.folder)) as db, db:
+            db.execute("UPDATE usage_review SET previous_total=107")
+            db.execute("DELETE FROM protected_reviews")
+        marker = '{"type":"compacted","payload":{}}\n'
+        self.history(self.start + self.record(1) + counts(1) + self.record(2) + marker + self.end)
+        self.sync()
+        for status in ("verified", "inconsistent", "pending"):
+            self.legacy_write(status)
+            self.assertEqual(self.row()["desktop"]["status"], "reconciled")
+            self.assertEqual(self.row()["desktop"]["usage"], usage(2))
+        with closing(daily.connect(self.folder)) as db:
+            self.assertEqual(db.execute("SELECT previous_total FROM usage_review").fetchone()[0], 107)
 
     def test_interrupt_without_terminal_proof_does_not_count(self):
         self.history(self.start + counts(1) + self.end)

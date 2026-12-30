@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
+from agentctl_data.atomic import replace_checked
 from routing import EFFORT_ORDER
 
 
@@ -55,12 +56,13 @@ def _read_plan(path):
 
 
 def _write_plan(path, plan):
+    original = path.read_bytes() if path.is_file() and not path.is_symlink() else None
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
             temp = Path(file.name)
             json.dump(plan, file, indent=2, ensure_ascii=False)
-        os.replace(temp, path)
+        replace_checked(temp, path, original)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)

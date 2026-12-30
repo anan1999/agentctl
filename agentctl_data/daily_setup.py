@@ -8,11 +8,11 @@ import re
 import shlex
 import sys
 import tempfile
-import time
 from uuid import uuid4
 
 import routing
 from agentctl_data import daily, desktop, weekly
+from agentctl_data.atomic import replace_checked
 from harness_v1 import read_json
 
 LABEL = "agentctl daily v1"
@@ -128,17 +128,7 @@ def configure(folder, codex_home, apply, remove):
     with tempfile.NamedTemporaryFile(dir=codex_home, delete=False) as temp:
         temp.write(payload)
     try:
-        # An open Windows file handle can briefly prevent an atomic rename.
-        for attempt in range(4):
-            if target.is_symlink() or (target.read_bytes() if target.exists() else None) != original:
-                raise ValueError("Hooks changed during installation")
-            try:
-                os.replace(temp.name, target)
-                break
-            except PermissionError as exc:
-                if attempt == 3 or getattr(exc, "winerror", None) not in (5, 32):
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+        replace_checked(temp.name, target, original)
     finally:
         Path(temp.name).unlink(missing_ok=True)
     return dict(result, applied=True)
