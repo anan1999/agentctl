@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- Add a pinned runtime with profile rollback, bounded context selection, local memory, per-case guards, adaptive skill choices and subscription-only routing.
+
 ## 0.14.0
 
 - Diagnose stale runtime events, upgrade three matching commands together and route relevant, version-matched skills from paired evidence.

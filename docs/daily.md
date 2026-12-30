@@ -139,3 +139,57 @@ When a named project has registered hints, UserPromptSubmit checks the first 8,1
 - Look at the 32 most recently imported summaries. Use the newest same-project, same-name result within 90 days. Conflicting timestamps, changed guides, fewer than two pairs, missing comparisons or lost checks prevent promotion. Match the local Codex skills folder with LF/CRLF equivalence.
 - Prefer the largest gain in fraction of checks passed, then relative token saving. A tie in quality requires perfect checks and positive savings. At most one evaluated guide is suggested. Only the pinned log study and matching first_error.py can recommend an excerpt.
 - The weekly report counts decisions separately from reads and summarizes the last observed event of each kind per thread. A stale event can remain until that event recurs. No prompt text, account data or model calls are needed for routing. Historical trials are guidance for related tasks, with no guaranteed savings.
+
+## Stable runtime and context decisions (2.0–2.5)
+
+### 2.0 · One reviewed entry, data-only profile changes
+
+Use the [three-command upgrade](#phase-19--diagnose-the-active-thread-and-preview-skill-choices) with the installed old digest. The new command runs an isolated runtime_v2.py with a pinned SHA-256 argument. It checks the bundle before executing the exact verified bytes. Review the complete command in Codex. Code changes still require a newly approved digest. A pre-v2 client must reload the conversation once. Never replace a previously trusted script in place.
+
+The same entry reads a private profile on each submit. `balanced` keeps normal guidance, `compact` shortens it and `observe` keeps local accounting without hints. Preview first and substitute the actual current revision for the example numbers. A stale write is rejected.
+
+```sh
+anan-agentctl --json daily runtime --mode compact
+anan-agentctl --json daily runtime --mode compact --apply --expect 0
+anan-agentctl --json daily doctor
+anan-agentctl --json daily runtime --rollback --expect 1 --apply
+```
+
+Check `observed_version`, `policy`, `observed_policy` and `next_action` after a new prompt. Until then, a changed policy is pending. Rollback selects the previous data profile. It never rolls executable code forward or backward. For a code rollback use the current installer to remove its matching entries, reinstall the prior release and review again.
+
+### 2.1 · Bounded evidence
+
+From a registered checkout, import a [trusted context study](https://github.com/anan1999/codex-token-lab/blob/main/cases/context/README.md) once. Then pipe UTF-8 content from the same project.
+
+```sh
+anan-agentctl --json daily import-context /private/study/results.json
+anan-agentctl --json daily context --symbol route < agentctl_data/budget.py
+anan-agentctl --json daily context --log --preview < build.log
+```
+
+The command reads up to 512 KiB, never runs the file, and returns explicit line ranges. Name up to eight top-level Python definitions including their decorators. Log previews keep the first and last failure windows. Untested, stale or regressed cases return the full input or refuse when it exceeds the byte budget (16 KiB by default, 64 KiB maximum). Use `--preview` for manual inspection. Check omitted imports and callers. Pass `--known-excerpt` only when the exact previous excerpt is still available to this task. The digest binds the project, input and returned text. This CLI cannot remove earlier messages from an existing model session.
+
+### 2.2 · Project memory
+
+```sh
+printf '%s' 'Run the local test suite before release' | anan-agentctl --json daily remember checks --source AGENTS.md --days 14
+anan-agentctl --json daily recall checks --source AGENTS.md
+```
+
+Only registered named projects can retain an explicit one-line operator note. Choose a nonsensitive fact (512 bytes or less) and a source inside the checkout. A changed hash or expired TTL withholds the note. The hook can announce availability but never injects free-form memory. Existing topics require `--replace`. Expiration prevents use, not physical deletion.
+
+### 2.3–2.4 · Quality and adaptive choices
+
+The pinned study is evaluated per project, exact source hash (LF or CRLF input) and symbol. A lost check, incomplete counters, an imperfect focused answer or no total saving blocks promotion. Decisions expire 30 days after import. Importing the same report again does not refresh its age. The weekly report keeps context experiments separate from normal, interrupted and cached usage. The public plan fingerprint checks the protocol. Local counters are not signed. Only import reports you trust.
+
+The Skill selector combines recent trial batches only for the same project, guide hash, runner, model and effort. A comparable earlier loss or incomplete trial blocks a later promotion. No model runs during selection.
+
+### 2.5 · Subscription-only routes
+
+```sh
+anan-agentctl --json daily route extract --offline
+anan-agentctl --json daily route review --check-codex
+anan-agentctl --json daily route edit
+```
+
+Extract, recall and check resolve to local operations. Edits stay in the interactive Codex workspace. Review is the only executable model route. To deliberately start one read-only subscription review, use a protected home and add `--execute --task-file TASK --answer NEW_FILE`. Quota is checked at execution. Offline mode, missing protection or unavailable quota cannot fall back to an API. The separately configured legacy auto command is unchanged.

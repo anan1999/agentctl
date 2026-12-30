@@ -31,7 +31,7 @@ def week_totals(db, start, version=None, digest=None):
 
     def add(group, row, sample):
         if not group:
-            group.update(turns=0, completed=0, measured=0, interrupted=0, partial=0,
+            group.update(detailed_output=None, uncached=None, turns=0, completed=0, measured=0, interrupted=0, partial=0,
                          pending=0, unknown=0, inconsistent=0, reconciled=0, recovered=0,
                          tokens=None, partial_tokens=None, cached=None, detailed_input=None,
                          suggested_turns=0, read_turns=0, matched_turns=0, observable_turns=0)
@@ -60,6 +60,8 @@ def week_totals(db, start, version=None, digest=None):
             group["reconciled"] += sample["status"] == "reconciled"
             group["detailed_input"] = (group["detailed_input"] or 0) + counts["input_tokens"]
             group["cached"] = (group["cached"] or 0) + counts["cached_input_tokens"]
+            group["uncached"] = group["detailed_input"] - group["cached"]
+            group["detailed_output"] = (group["detailed_output"] or 0) + counts["output_tokens"]
             amount = counts["total_tokens"]
         elif row["input_tokens"] is not None:
             amount = row["input_tokens"] + row["output_tokens"]
@@ -93,7 +95,10 @@ def week_totals(db, start, version=None, digest=None):
         "SELECT event,version,version=? AND digest=?,count(*) FROM hook_health "
         "WHERE seen_ms>=? AND seen_ms<? GROUP BY 1,2,3 ORDER BY 1,2,3",
         (version, digest, begin, end))] if digest else []
-    return dict(week=label, total=total or None, projects=groups, comparisons=batches,
+    studies = [json.loads(row[0]) for row in db.execute(
+        "SELECT report FROM context_batches WHERE created_ms>=? AND created_ms<? ORDER BY created_ms",
+        (begin, end))]
+    return dict(week=label, total=total or None, projects=groups, comparisons=batches, context_studies=studies,
                 choices=dict(observed=choices[0], selected=choices[1], helper=choices[2]),
                 runtime=runtime, expected_version=version)
 
@@ -174,6 +179,21 @@ def week_markdown(report):
                   f"有局部用量證據的中斷共 {g['partial']} 輪。中斷用量另列，補帳與校正不重複相加。",
                   "", f"可檢查技能讀取的具名完成輪次共 {g['observable_turns']} 輪，其中 {g['read_turns']} 輪觀察到讀取。"
                   f"有推薦的 {g['suggested_turns']} 輪中，{g['matched_turns']} 輪讀取了推薦的技能。"]
+    if g:
+        lines += ["", f"完成且有明細的用量 · 未快取輸入 {show(g['uncached'])} · 快取輸入 {show(g['cached'])} · "
+                  f"輸出 {show(g['detailed_output'])}。快取已包含在總輸入中。"]
+    for study in now["context_studies"]:
+        lines += ["", "## 上下文對照 · 匯入當週", "",
+                  "每題四項檢查，測試用量另列。單項退步或缺少證據會阻止自動擷取。", "",
+                  "| 專案 / 函式 | 完整 → 節錄 Token | 得分 | 少用 Token | 判定 |",
+                  "|---|---:|---:|---:|---|"]
+        for case in study["decisions"]:
+            a, b = (case["usage"].get(k) for k in ("full", "focused"))
+            counts = f"{a['total']:,} → {b['total']:,}" if a and b else "—"
+            scores = f"{a['score']} → {b['score']}" if a and b else "—"
+            note = case["verdict"] + (f" · 退步項目 {case['lost']}" if case["lost"] else "")
+            lines.append(f"| {case['project']} / "+chr(96)+case["symbol"]+chr(96)+
+                         f" | {counts} | {scores} | {show(case['saved'])} | {note} |")
     choice = now["choices"]
     lines += ["", "## Hook 與技能選擇", "",
               f"預期版本 {now['expected_version']}。每個對話的各事件只保留最後一次觀測，並非歷史總次數。"]
@@ -190,7 +210,7 @@ def week_markdown(report):
     else:
         lines.append("本週尚無新版技能選擇紀錄。")
     lines += comparison_lines(now["comparisons"])
-    if not prior["total"] and not prior["comparisons"]:
+    if not any(prior[k] for k in ("total", "comparisons", "context_studies")):
         lines += ["", "前一週沒有紀錄。"]
     return "\n".join(lines + ["", "快取率只含有明細的輸入。技能讀取不代表任務成功，沒有同題對照就不推算節省量或費用。", ""])
 
@@ -205,14 +225,14 @@ def publish_weeks(folder, db, label=None):
         db.execute("BEGIN IMMEDIATE")
         report = weekly_report(db, label)
         reports = [report]
-        if label is None and (report["previous"]["total"] or report["previous"]["comparisons"]):
+        if label is None and any(report["previous"][k] for k in ("total", "comparisons", "context_studies")):
             reports.append(weekly_report(db, report["previous"]["week"]))
         for item in reports:
-            if not item["current"]["total"] and not item["current"]["comparisons"]:
+            if not any(item["current"][k] for k in ("total", "comparisons", "context_studies")):
                 continue
             name = item["current"]["week"]
             content = week_markdown(item).encode()
-            if item["current"]["comparisons"]:
+            if item["current"]["comparisons"] or item["current"]["context_studies"]:
                 # Older observers can still regenerate the legacy weekly filename.
                 write_week(directory / (name + "-skills.md"), content)
             write_week(directory / (name + ".md"), content)

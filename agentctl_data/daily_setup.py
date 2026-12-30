@@ -25,6 +25,8 @@ def commands(sub):
     actions = daily_cmd.add_subparsers(dest="action", required=True)
     actions.add_parser("doctor", help="Inspect the hook bundle and last observed version")
     actions.add_parser("suggest", help="Preview current project guidance from a task on stdin")
+    from agentctl_data import pipeline
+    pipeline.commands(actions)
     local = actions.add_parser("local-git", allow_abbrev=False)
     switch = local.add_mutually_exclusive_group()
     switch.add_argument("--enable", action="store_true")
@@ -71,11 +73,20 @@ def bundle_digest():
     return sha256(bundle_source()).hexdigest()
 
 
+def launcher(folder):
+    path = Path(__file__).with_name("runtime_v2.py")
+    return folder / "runtime_v2.py", path.read_text(encoding="utf8").encode()
+
+
+def pinned(folder, digest):
+    return command([sys.executable, "-I", "-S", "-B", str(launcher(folder)[0]), digest])
+
+
 def artifact(folder):
     source = bundle_source()
     digest = sha256(source).hexdigest()
     script = folder / digest / "codex_daily.py"
-    return script, source, command([sys.executable, "-I", "-S", "-B", str(script)])
+    return script, source, pinned(folder, digest)
 
 
 def configure(folder, codex_home, apply, remove, upgrade_from=None):
@@ -113,6 +124,10 @@ def configure(folder, codex_home, apply, remove, upgrade_from=None):
         if previous:
             old_entry = group(3 if event == "Interrupt" else HOOK_TIMEOUT)
             old_entry["hooks"][0]["command"] = previous
+            prior_v2 = group(3 if event == "Interrupt" else HOOK_TIMEOUT)
+            prior_v2["hooks"][0]["command"] = pinned(folder, upgrade_from)
+            if current == [prior_v2]:
+                old_entry = prior_v2
             if current != [old_entry]:
                 raise ValueError("Expected one matching previous command for every event")
             items[items.index(old_entry)] = entry
@@ -139,6 +154,14 @@ def configure(folder, codex_home, apply, remove, upgrade_from=None):
         script.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if script.parent.is_symlink() or script.is_symlink():
             raise ValueError("Refusing linked hook source")
+        entrypoint, data = launcher(folder)
+        if folder.is_symlink() or entrypoint.is_symlink():
+            raise ValueError("Refusing linked runtime")
+        if not entrypoint.exists():
+            with entrypoint.open("xb") as stream:
+                stream.write(data)
+        if not entrypoint.is_file() or entrypoint.read_bytes() != data:
+            raise ValueError("Runtime changed. Review before upgrade.")
         if not script.exists():
             with script.open("xb") as f:
                 f.write(source)
@@ -179,6 +202,8 @@ def diagnose(info):
         action = "check_trust_then_submit"
     elif not submit["matches"]:
         action = "reopen_thread_then_submit"
+    elif info.get("policy") and info.get("observed_policy") != info["policy"]:
+        action = "verify_policy_on_next_submit"
     elif submit["status"] != "observed":
         action = "inspect_recording"
     elif any(events[k]["seen_ms"] >= submit["seen_ms"] for k in stale):
@@ -204,7 +229,9 @@ def inspect_health(folder, codex_home):
     try:
         preview = configure(folder, codex_home, False, False)
         result["configuration"] = "current" if not preview["changed"] else "missing_or_old"
-        result["script_matches"] = (not script.is_symlink() and not script.parent.is_symlink()
+        entrypoint, data = launcher(folder)
+        result["script_matches"] = (not entrypoint.is_symlink() and entrypoint.is_file()
+                                    and entrypoint.read_bytes() == data and not script.is_symlink() and not script.parent.is_symlink()
                                     and script.is_file() and script.read_bytes() == source)
     except (ValueError, OSError, TypeError, AttributeError, KeyError):
         result["configuration"] = "modified_or_invalid"
@@ -225,6 +252,7 @@ def inspect_health(folder, codex_home):
             result["local_git"] = bool(db.execute("SELECT 1 FROM local_git").fetchone())
             if result["local_git"]:
                 daily.local_key(folder)
+            result["policy"] = daily.runtime_policy(db) if "runtime_policy" in tables else None
             session = os.environ.get("CODEX_THREAD_ID")
             if not session:
                 return result
@@ -237,6 +265,11 @@ def inspect_health(folder, codex_home):
             submit = result["last_events"].get("UserPromptSubmit")
             if submit:
                 result["current_thread"] = "last_submit_current" if submit["matches"] else "last_submit_outdated"
+            if submit and submit["matches"] and "runtime_seen" in tables:
+                seen = db.execute("SELECT mode,revision,seen_ms FROM runtime_seen WHERE thread_hash=?",
+                                  (digest,)).fetchone()
+                if seen and seen[2] == submit["seen_ms"]:
+                    result["observed_policy"] = dict(mode=seen[0], revision=seen[1])
             slug = daily.resolve_project(folder, Path.cwd())
             result["project"] = slug
             if not slug or not db.execute("SELECT 1 FROM desktop_projects WHERE slug=?", (slug,)).fetchone():
@@ -289,6 +322,9 @@ def import_pairs(folder, path):
 
 def run(args):
     folder = args.home.expanduser().resolve() / "daily-v1"
+    if args.action in ("context", "runtime", "remember", "recall", "route", "import-context"):
+        from agentctl_data import pipeline
+        return pipeline.run(args, folder)
     if args.action == "doctor":
         return health(folder, desktop.desktop_home())
     if args.action == "suggest":

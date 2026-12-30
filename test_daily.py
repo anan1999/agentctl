@@ -149,7 +149,8 @@ class DailyTests(unittest.TestCase):
         codex = self.root / "codex"
         setup.configure(self.folder, codex, True, False)
         path = codex / "hooks.json"
-        changed = path.read_text().replace("codex_daily.py", "modified.py")
+        changed = path.read_text().replace("runtime_v2.py", "modified.py")
+        self.assertNotEqual(changed, path.read_text())
         path.write_text(changed)
         with self.assertRaises(ValueError):
             setup.configure(self.folder, codex, True, False)
