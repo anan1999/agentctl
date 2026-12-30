@@ -195,6 +195,17 @@ def connect(folder):
         CREATE TABLE IF NOT EXISTS desktop_projects (slug TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS usage_review (id TEXT PRIMARY KEY, previous_total INTEGER);
         CREATE TABLE IF NOT EXISTS desktop_usage (id TEXT PRIMARY KEY, locator INTEGER NOT NULL, sample TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS protected_reviews (id TEXT PRIMARY KEY);
+        -- Already running 1.6 observers only recognize "verified" as terminal.
+        -- Protect stronger evidence at the shared write boundary, including
+        -- legacy UPSERTs that run after a newer client finishes reconciliation.
+        CREATE TRIGGER IF NOT EXISTS preserve_desktop_evidence
+        BEFORE UPDATE OF sample ON desktop_usage
+        WHEN json_extract(OLD.sample,'$.status') IN ('partial','reconciled')
+             AND NEW.sample != OLD.sample
+        BEGIN
+            SELECT RAISE(IGNORE);
+        END;
         CREATE TABLE IF NOT EXISTS desktop_since (slug TEXT PRIMARY KEY, enabled_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS local_git (id INTEGER PRIMARY KEY, enabled_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS hook_health (

@@ -257,7 +257,7 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
             saved = json.loads(old[3]) if old and old[3] else {}
             prior = saved if saved.get("status") == "verified" else None
             if saved.get("status") in ("reconciled", "partial") or (prior and local.execute(
-                    "SELECT 1 FROM usage_review WHERE id=?", (key,)).fetchone()):
+                    "SELECT 1 FROM protected_reviews WHERE id=?", (key,)).fetchone()):
                 changed += 1
                 continue
             try:
@@ -310,8 +310,13 @@ def sync_desktop(folder, home, slug, session, *, limit=2, import_turns=False, on
                                   "NOT IN ('verified','reconciled','partial')",
                                   (key, row["locator"], json.dumps(sample)))
                 if sample["status"] in ("verified", "reconciled"):
-                    local.execute("INSERT OR IGNORE INTO usage_review VALUES (?,?)",
-                                  (key, prior["usage"]["total_tokens"] if prior else None))
+                    # The old reader can restore exactly the previous total.
+                    # Only cache successful reviews made after protection exists.
+                    local.execute("INSERT OR IGNORE INTO protected_reviews VALUES (?)", (key,))
+                    baseline = prior["usage"]["total_tokens"] if prior else None
+                    local.execute("INSERT INTO usage_review VALUES (?,?) ON CONFLICT(id) DO UPDATE SET "
+                                  "previous_total=excluded.previous_total WHERE usage_review.previous_total IS NULL",
+                                  (key, baseline))
             changed += 1
         return changed
 
@@ -354,8 +359,9 @@ def recover_recent(folder, db, home):
 def refresh_pending(folder, db, home):
     pending = db.execute(
         "SELECT u.locator,t.project,t.thread_hash,t.id FROM desktop_usage u JOIN turns t USING(id) "
-        "JOIN desktop_projects p ON p.slug=t.project WHERE json_extract(u.sample,'$.status') "
-        "IN ('pending','missing','inconsistent','interrupted') "
+        "JOIN desktop_projects p ON p.slug=t.project LEFT JOIN protected_reviews v ON v.id=t.id "
+        "WHERE json_extract(u.sample,'$.status') IN ('pending','missing','inconsistent','interrupted') "
+        "OR (json_extract(u.sample,'$.status')='verified' AND v.id IS NULL) "
         "ORDER BY t.started_ms DESC LIMIT 20").fetchall()
     if not pending:
         return

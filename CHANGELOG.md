@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+- Protect corrected and partial usage when a Desktop thread still runs an earlier observer.
+
+- Apply the same checked, bounded Windows file replacement to plan updates.
+
 ## 0.12.0
 
 - Separate interrupted usage, reconcile response counters and publish private [weekly reports](docs/daily.md) on local activity.

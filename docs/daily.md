@@ -19,7 +19,7 @@ Each eligible hook and daily report refreshes private Markdown in `<agentctl hom
 
 The observer checks response IDs, thread and turn identity and all five running turn counters. Exact repeated usage events need corroboration. A compaction-only response may appear in the response stream alone. The streams are compared and never added together. On upgrade, a previously verified sample can be corrected only after reproducing its original event count and token vector. The previous total stays in the private journal. A conflicting stream, missing locator or unavailable transcript can leave usage unknown. No scan of all conversations is performed.
 
-Update both report readers before enabling the new bundle. Remove the previous exact hooks with that installation, preview the new commands, apply them and review the three entries in Codex. A live thread can retain an older command until reopened.
+Update both report readers before enabling the new bundle. Remove the previous exact hooks with that installation, preview the new commands, apply them and review the three entries in Codex. A live thread can retain an older command until reopened. From 0.12.1, a journal trigger preserves reconciled and partial samples against stale observers. The next bounded review checks totals reviewed before this protection again. Install the matching bundle and reopen older clients to use the latest reader.
 
 ## Phase 1.6 · Local Git and hook health
 
