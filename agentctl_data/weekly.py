@@ -82,7 +82,10 @@ def week_totals(db, start):
                  cache_percent=ratio("cached", "detailed_input"),
                  matched_percent=ratio("matched_turns", "suggested_turns"),
                  mean_tokens=round(g["tokens"] / g["measured"], 1) if g["measured"] else None)
-    return dict(week=week_id(start), total=total or None, projects=groups)
+    label = week_id(start)
+    batches = [json.loads(row[0]) for row in db.execute(
+        "SELECT summary FROM skill_trials WHERE week=? ORDER BY batch", (label,))]
+    return dict(week=label, total=total or None, projects=groups, comparisons=batches)
 
 
 def weekly_report(db, label=None):
@@ -90,7 +93,42 @@ def weekly_report(db, label=None):
     current = week_totals(db, day)
     prior = week_totals(db, day - timedelta(days=7))
     return dict(schema="agentctl.weekly.v1", timezone="UTC", current=current, previous=prior,
-                savings_tokens=None, scope="By turn start. Partial usage is separate. No paired savings evidence.")
+                savings_tokens=None, scope="By turn start. Partial usage is separate. Imported comparisons are separate from daily usage.")
+
+
+def comparison_lines(batches):
+    lines = ["", "## Skill 成對實測", ""]
+    if not batches:
+        return lines + ["本週沒有匯入成對實測。日常讀取次數不能用來推算節省量。"]
+    lines += ["每題四項檢查。Token 差額為基準減去實測，正數代表少用，負數代表多用。"
+              "相同基準可能用於兩種比較，不能將差額相加。"]
+    verdict = {"inconclusive": "證據不足", "regressed": "有退步", "improved": "得分提高",
+               "unchanged": "得分相同"}
+    for batch in batches:
+        used = f"{batch['measured_tokens']:,}" if batch['measured_tokens'] is not None else "—"
+        lines += ["", f"### {batch['model']} · {batch['effort']} · {batch['batch'][:10]}", "",
+                  f"有用量的呼叫 {batch['measured_calls']}/{batch['planned_calls']}，共 {used} Token，基準只計一次。", "",
+                  "| 專案 / Skill | 條件（基準 → 實測） | 完整題數 | 得分（基準 → 實測） | Token（基準 → 實測） | 差額 | 判讀 |",
+                  "|---|---|---:|---:|---:|---:|---|"]
+        notes = []
+        for g in batch["groups"]:
+            n = g["pairs"]
+            variant = {"skill": "無 → 指引", "helper": "無 → 指引＋擷取",
+                       "helper_vs_skill": "指引 → 指引＋擷取"}[g["variant"]]
+            score = f"{g['baseline_score']} → {g['score']} / {4*n}" if n else "—"
+            usage = f"{g['base_tokens']:,} → {g['trial_tokens']:,}" if n else "—"
+            change = f"{g['saved_tokens']:+,} ({g['saved_percent']:+.2f}%)" if n else "—"
+            lines.append(f"| {g['project']} / {g['skill']} `{g['revision'][:8]}` | {variant} | {n}/{n+len(g['incomplete'])}"
+                         f" | {score} | {usage} | {change} | {verdict[g['quality']]} |")
+            if g["equal_quality_savings"] is not None and g["saved_tokens"] > 0:
+                notes.append(f"- {g['skill']}（{variant}）兩組都全對，少用 {g['saved_tokens']:,} Token。")
+            for label, key in (("退步", "regressions"), ("未完成", "incomplete")):
+                if g[key]:
+                    notes.append(f"- {g['skill']}（{variant}）{label}題目 " + ", ".join(g[key]))
+        if notes:
+            lines += ["", *notes]
+    return lines + ["", "這些是特定版本與測試題的結果。只有兩邊都全對且證據完整時，才列為同品質節省量。"
+                    "評測不計入日常用量，也不外推整週收益。"]
 
 
 def week_markdown(report):
@@ -120,7 +158,8 @@ def week_markdown(report):
                   f"有局部用量證據的中斷共 {g['partial']} 輪。中斷用量另列，補帳與校正不重複相加。",
                   "", f"可檢查技能讀取的具名完成輪次共 {g['observable_turns']} 輪，其中 {g['read_turns']} 輪觀察到讀取。"
                   f"有推薦的 {g['suggested_turns']} 輪中，{g['matched_turns']} 輪讀取了推薦的技能。"]
-    if not prior["total"]:
+    lines += comparison_lines(now["comparisons"])
+    if not prior["total"] and not prior["comparisons"]:
         lines += ["", "前一週沒有紀錄。"]
     return "\n".join(lines + ["", "快取率只含有明細的輸入。技能讀取不代表任務成功，沒有同題對照就不推算節省量或費用。", ""])
 
@@ -135,24 +174,32 @@ def publish_weeks(folder, db, label=None):
         db.execute("BEGIN IMMEDIATE")
         report = weekly_report(db, label)
         reports = [report]
-        if label is None and report["previous"]["total"]:
+        if label is None and (report["previous"]["total"] or report["previous"]["comparisons"]):
             reports.append(weekly_report(db, report["previous"]["week"]))
         for item in reports:
-            if not item["current"]["total"]:
+            if not item["current"]["total"] and not item["current"]["comparisons"]:
                 continue
-            dest = directory / (item["current"]["week"] + ".md")
-            if dest.is_symlink() or (dest.exists() and not dest.is_file()):
-                raise ValueError("Invalid report path")
+            name = item["current"]["week"]
             content = week_markdown(item).encode()
-            if dest.exists():
-                with dest.open("rb") as stream:
-                    if stream.read(len(content) + 1) == content:
-                        continue
-            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temp:
-                temp.write(content)
-            try:
-                os.replace(temp.name, dest)
-            finally:
-                if os.path.exists(temp.name):
-                    os.unlink(temp.name)
+            if item["current"]["comparisons"]:
+                # Older observers can still regenerate the legacy weekly filename.
+                write_week(directory / (name + "-skills.md"), content)
+            write_week(directory / (name + ".md"), content)
         return report
+
+
+def write_week(dest, content):
+    directory = dest.parent
+    if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+        raise ValueError("Invalid report path")
+    if dest.exists():
+        with dest.open("rb") as stream:
+            if stream.read(len(content) + 1) == content:
+                return
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temp:
+        temp.write(content)
+    try:
+        os.replace(temp.name, dest)
+    finally:
+        if os.path.exists(temp.name):
+            os.unlink(temp.name)
