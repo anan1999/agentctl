@@ -104,6 +104,23 @@ class DailyTests(unittest.TestCase):
         setup.configure(self.folder, codex, True, True)
         self.assertEqual(json.loads(target.read_text()), doc)
 
+    def test_transient_windows_lock_never_overwrites_concurrent_edits(self):
+        from unittest.mock import patch
+        codex = self.root / "codex"
+        codex.mkdir()
+        target = codex / "hooks.json"
+        target.write_text("{}")
+
+        def busy(*args):
+            target.write_text('{"hooks":{}}')
+            error = PermissionError()
+            error.winerror = 32
+            raise error
+
+        with patch.object(setup.os, "replace", side_effect=busy), self.assertRaisesRegex(ValueError, "changed"):
+            setup.configure(self.folder, codex, True, False)
+        self.assertEqual(target.read_text(), '{"hooks":{}}')
+
     def test_upgrade_exact_legacy_timeout_only(self):
         from unittest.mock import patch
         codex = self.root / "codex"

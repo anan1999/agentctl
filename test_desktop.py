@@ -152,6 +152,121 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.row()["desktop"]["reads"], ["sample"])
         self.assertNotIn("private", json.dumps(self.row()))
 
+    def record(self, index, **changes):
+        payload = dict(thread_id="s1", turn_id="t1", response_id=f"r{index}",
+                       usage=usage(1), turn_token_usage=usage(index))
+        payload.update(changes)
+        return json.dumps(dict(type="token_usage_record", payload=payload), separators=(",", ":")) + "\n"
+
+    def interrupt(self, content):
+        self.history(self.start + content + line("turn_aborted", turn_id="t1"))
+        with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+            db.execute("UPDATE thread_turns SET status='interrupted'")
+        self.sync()
+
+    def test_interruption_is_partial_only_with_a_proven_terminal_and_usage(self):
+        self.interrupt("")
+        self.assertIsNone(self.row()["desktop"]["usage"])
+        self.interrupt(counts(1) + counts(2))
+        row = self.row()
+        self.assertEqual((row["state"], row["desktop"]["status"]), ("interrupted", "partial"))
+        self.assertEqual(row["desktop"]["usage"], usage(2))
+        self.assertEqual(daily.report(self.folder, refresh=False)["schema"], "agentctl.daily.v4")
+        self.sync()
+        self.assertEqual(row, self.row())
+
+    def test_interrupt_before_history_index_can_be_revisited(self):
+        with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+            db.execute("DELETE FROM thread_turns")
+        with patch.dict(os.environ, CODEX_HOME=str(self.home), CODEX_THREAD_ID=""):
+            daily.observe(self.folder, self.event, lambda _: ("standard",))
+            daily.observe(self.folder, dict(self.event, hook_event_name="Interrupt"), None)
+            self.assertEqual(self.row()["desktop"]["status"], "pending")
+            self.history(self.start + counts(1) + line("turn_aborted", turn_id="t1"))
+            with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+                db.execute("UPDATE thread_turns SET status='interrupted'")
+            daily.report(self.folder)
+            self.assertEqual(self.row()["desktop"]["status"], "partial")
+            self.assertEqual(self.row()["desktop"]["usage"], usage(1))
+
+    def test_only_complete_response_chain_can_rescue_an_anomaly(self):
+        for bad in (dict(turn_id="other"), dict(thread_id="other"), dict(response_id="r1"),
+                    dict(usage=usage(2)), dict(turn_token_usage=usage(3))):
+            self.history(self.start + self.record(1) + counts(1)*2 + self.record(2, **bad) + counts(2) + self.end)
+            self.sync()
+            self.assertEqual(self.row()["desktop"]["status"], "inconsistent")
+        self.history(self.start + self.record(1) + counts(1)*2 + self.record(2) + counts(2) + self.end)
+        with patch.dict(os.environ, CODEX_HOME=str(self.home)):
+            sample = daily.report(self.folder)["turns"][0]["desktop"]
+        self.assertEqual((sample["status"], sample["events"], sample["usage"]), ("reconciled", 2, usage(2)))
+
+    def test_terminal_response_records_can_restore_missing_events(self):
+        self.history(self.start + self.record(1) + self.record(2) + self.end)
+        self.sync()
+        self.assertEqual(self.row()["desktop"]["usage"], usage(2))
+        self.assertEqual(self.row()["desktop"]["status"], "reconciled")
+
+    def test_legacy_upgrade_corroborates_original_before_adding_compaction(self):
+        self.sync()
+        with closing(daily.connect(self.folder)) as db, db:
+            db.execute("DELETE FROM usage_review")
+        marker = '{"type":"compacted","payload":{"history":"' + "x"*3000 + '"}}\n'
+        self.history(self.start + self.record(1) + counts(1) + self.record(2) + marker
+                     + self.record(3) + counts(2) + self.end)
+        with patch.object(desktop, "MAX_LINE", 1024):
+            self.sync()
+        self.assertEqual(self.row()["desktop"]["usage"], usage(3))
+        self.assertEqual(self.row()["desktop"]["status"], "reconciled")
+        with closing(daily.connect(self.folder)) as db:
+            self.assertEqual(db.execute("SELECT previous_total FROM usage_review").fetchone()[0], 214)
+        self.sync()
+        self.assertEqual(self.row()["desktop"]["events"], 3)
+
+    def test_interrupt_without_terminal_proof_does_not_count(self):
+        self.history(self.start + counts(1) + self.end)
+        with closing(sqlite3.connect(self.home/"thread_history_1.sqlite")) as db, db:
+            db.execute("UPDATE thread_turns SET status='interrupted'")
+        self.sync()
+        self.assertIsNone(self.row()["desktop"]["usage"])
+
+    def test_weekly_cli_without_any_journal(self):
+        cmd = [sys.executable, "-B", str(Path(__file__).with_name("agentctl.py")),
+               "--home", str(self.base/"empty"), "--json", "daily", "weekly"]
+        week = json.loads(subprocess.check_output(cmd, timeout=15))
+        self.assertIsNone(week["current"]["total"])
+        self.assertIsNone(week["previous"]["total"])
+
+    def test_weekly_rollover_and_separate_interruption(self):
+        from agentctl_data import weekly
+        self.interrupt(counts(1))
+        with closing(daily.connect(self.folder)) as db, db:
+            for key, stamp in (("old", 345599999), ("new", 345600000)):
+                db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (key, "hash", "exec", self.slug, None, "standard", "[]", stamp, 20, "stopped", 80, 20))
+            db.commit()
+            report = weekly.publish_weeks(self.folder, db, "1970-W02")
+            for group in (report["current"], report["previous"]):
+                self.assertEqual(group["total"]["tokens"], 100)
+                self.assertIsNone(group["total"]["cache_percent"])
+            self.assertEqual(report["previous"]["total"]["partial_tokens"], 107)
+            self.assertIsNone(report["current"]["total"]["partial_tokens"])
+            self.assertIsNone(report["savings_tokens"])
+            self.assertTrue((self.folder/"weekly/1970-W02.md").is_file())
+            with self.assertRaises(ValueError):
+                weekly.week_start("2025-W54")
+
+    def test_packaged_hook_generates_private_weekly_report(self):
+        daily_setup.configure(self.folder, self.home, True, False)
+        script, _, _ = daily_setup.artifact(self.folder)
+        event = dict(self.event, turn_id="t2", prompt="never export")
+        subprocess.run([sys.executable, "-I", "-S", "-B", str(script)],
+                       input=json.dumps(event).encode(), env=dict(os.environ, CODEX_HOME=str(self.home)),
+                       cwd=self.repo, check=True, capture_output=True)
+        path, = (self.folder/"weekly").glob("*.md")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("demo/repo", text)
+        self.assertNotIn("never export", text)
+
     def make_git(self, repo):
         (repo/".git/objects").mkdir(parents=True)
         (repo/".git/HEAD").write_text("ref: refs/heads/main\n")
