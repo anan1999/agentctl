@@ -17,7 +17,17 @@ SCHEMA = "agentctl.daily.v1"
 
 
 LOCAL_ID = r"project-[0-9a-f]{24}"
-HOOK_VERSION = "1.9"
+HOOK_VERSION = "2.5"
+MODES = ("balanced", "compact", "observe")
+
+
+def runtime_policy(db):
+    row = db.execute("SELECT mode,revision FROM runtime_policy WHERE id=1").fetchone()
+    if row is None:
+        return dict(mode="balanced", revision=0)
+    if row[0] not in MODES or type(row[1]) is not int or row[1] <= 0:
+        return dict(mode="observe", revision=-1)
+    return dict(mode=row[0], revision=row[1])
 
 
 def recovery_start(db, slug, digest):
@@ -124,11 +134,17 @@ def touch(folder, event, start, status):
     if __name__ != "__main__":
         return
     script = Path(__file__).resolve()
-    digest = sha256(script.read_bytes()).hexdigest()
+    digest = globals().get("PINNED_DIGEST") or sha256(script.read_bytes()).hexdigest()
+    seen = int(time.time()*1000)
+    thread = sha256(event["session_id"].encode()).hexdigest()
     with closing(connect(folder)) as db, db:
+        if event["hook_event_name"] == "UserPromptSubmit" and "_policy" in event:
+            policy = event["_policy"]
+            db.execute("INSERT OR REPLACE INTO runtime_seen VALUES (?,?,?,?)",
+                       (thread, policy["mode"], policy["revision"], seen))
         db.execute("INSERT OR REPLACE INTO hook_health VALUES (?,?,?,?,?,?,?)",
                    (sha256(event["session_id"].encode()).hexdigest(), event["hook_event_name"],
-                    HOOK_VERSION, digest, int(time.time()*1000), int((time.monotonic()-start)*1000), status))
+                    HOOK_VERSION, digest, seen, int((time.monotonic()-start)*1000), status))
 
 
 def local_file(path):
@@ -214,6 +230,18 @@ def connect(folder):
         CREATE TABLE IF NOT EXISTS hook_health (
             thread_hash TEXT, event TEXT, version TEXT, digest TEXT, seen_ms INTEGER, duration_ms INTEGER,
             status TEXT, PRIMARY KEY (thread_hash,event));
+        CREATE TABLE IF NOT EXISTS context_batches (
+            digest TEXT PRIMARY KEY, created_ms INTEGER NOT NULL, report TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS context_gates (
+            project TEXT, source TEXT, symbol TEXT, verdict TEXT NOT NULL, expires_ms INTEGER NOT NULL,
+            batch TEXT NOT NULL, PRIMARY KEY(project,source,symbol));
+        CREATE TABLE IF NOT EXISTS runtime_policy (
+            id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL, revision INTEGER NOT NULL, previous TEXT);
+        CREATE TABLE IF NOT EXISTS runtime_seen (
+            thread_hash TEXT PRIMARY KEY, mode TEXT NOT NULL, revision INTEGER NOT NULL, seen_ms INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS project_memory (
+            project TEXT, topic TEXT, source_hash TEXT NOT NULL, fact TEXT NOT NULL, expires_ms INTEGER NOT NULL,
+            PRIMARY KEY(project,topic));
         CREATE TABLE IF NOT EXISTS skill_choices (
             id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, selected TEXT, helper INTEGER);
         CREATE INDEX IF NOT EXISTS by_thread ON turns(thread_hash, project, started_ms);
@@ -244,6 +272,7 @@ def observe(folder, event, classify):
     slug = resolve_project(folder, Path(event["cwd"]), remember=True)
     if not slug:
         return {}
+    event.pop("_policy", None)
     note = record_event(folder, event, classify, slug)
     status = "observed"
     try:
@@ -305,7 +334,10 @@ def record_event(folder, event, classify, slug):
         if (not isinstance(hints, list) or len(hints) > 4
                 or not all(isinstance(x, str) and re.fullmatch(SLUG, x) for x in hints)):
             return {}
-        choice = suggest(db, slug, prompt, hints, now)
+        policy = runtime_policy(db)
+        event["_policy"] = policy
+        choice = (suggest(db, slug, prompt, hints, now) if policy["mode"] != "observe"
+                  else dict(recommended=[], selected=None, helper=None))
         hints = choice["recommended"]
         model = event.get("model")
         if not isinstance(model, str) or not re.fullmatch(r"gpt-[a-z0-9.-]{1,64}", model):
@@ -314,14 +346,26 @@ def record_event(folder, event, classify, slug):
                               (key, sha256(session.encode()).hexdigest(), "hook", slug, model, level, json.dumps(hints), now))
         if not inserted.rowcount:
             return {}
+        if policy["mode"] == "observe":
+            return {}
         db.execute("INSERT INTO skill_choices VALUES (?,?,?)",
                    (key, choice["selected"], int(bool(choice["helper"]))))
         note = f"Daily project: {slug}. Estimated scope: {level}. Hook v{HOOK_VERSION}."
+        if policy["mode"] == "compact":
+            note = f"Hook v{HOOK_VERSION} · {slug} · {level}."
+        if not anonymous(slug):
+            if db.execute("SELECT 1 FROM context_gates WHERE project=? AND expires_ms>? LIMIT 1",
+                          (slug, now)).fetchone() and re.search(r"python|\.py\b|function|函式|程式碼", prompt[:8192], re.I):
+                note += " Use daily context --symbol for gated Python excerpts. Check omitted dependencies."
+            if db.execute("SELECT 1 FROM project_memory WHERE project=? AND expires_ms>? LIMIT 1",
+                          (slug, now)).fetchone():
+                note += " Local project facts available. Verify source with daily recall."
         if choice["helper"]:
             note += " For relevant logs consider the local failure-triage first_error.py excerpt."
         if hints:
             note += " Consider only if relevant: " + ", ".join(hints) + "."
-        note += " Verify changes locally. Report skipped tests and missing evidence."
+        note += (" Verify locally. Flag gaps." if policy["mode"] == "compact"
+                 else " Verify changes locally. Report skipped tests and missing evidence.")
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": note}}
 
 
