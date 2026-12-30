@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Diagnose stale runtime events, upgrade three matching commands together and route relevant, version-matched skills from paired evidence.
+
 ## 0.13.0
 
 - Import paired skill trials and show coverage, regressions and token differences in the private weekly report.

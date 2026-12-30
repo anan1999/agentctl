@@ -20,7 +20,7 @@ def week_start(label):
     return day
 
 
-def week_totals(db, start):
+def week_totals(db, start, version=None, digest=None):
     begin = (start - date(1970, 1, 1)).days * 86400000
     rows = db.execute(
         "SELECT t.project,t.state,t.via,t.input_tokens,t.output_tokens,t.recommended,u.sample "
@@ -85,13 +85,29 @@ def week_totals(db, start):
     label = week_id(start)
     batches = [json.loads(row[0]) for row in db.execute(
         "SELECT summary FROM skill_trials WHERE week=? ORDER BY batch", (label,))]
-    return dict(week=label, total=total or None, projects=groups, comparisons=batches)
+    end = begin + 7 * 86400000
+    choices = db.execute(
+        "SELECT count(*), count(c.selected), coalesce(sum(c.helper),0) FROM turns t "
+        "JOIN skill_choices c USING(id) WHERE t.started_ms>=? AND t.started_ms<?", (begin, end)).fetchone()
+    runtime = [dict(event=r[0], version=r[1], matches=bool(r[2]), threads=r[3]) for r in db.execute(
+        "SELECT event,version,version=? AND digest=?,count(*) FROM hook_health "
+        "WHERE seen_ms>=? AND seen_ms<? GROUP BY 1,2,3 ORDER BY 1,2,3",
+        (version, digest, begin, end))] if digest else []
+    return dict(week=label, total=total or None, projects=groups, comparisons=batches,
+                choices=dict(observed=choices[0], selected=choices[1], helper=choices[2]),
+                runtime=runtime, expected_version=version)
 
 
 def weekly_report(db, label=None):
     day = week_start(label)
-    current = week_totals(db, day)
-    prior = week_totals(db, day - timedelta(days=7))
+    if __name__ == "__main__":
+        version, digest = HOOK_VERSION, sha256(Path(__file__).read_bytes()).hexdigest()
+    else:
+        from agentctl_data import daily, daily_setup
+        version = daily.HOOK_VERSION
+        digest = daily_setup.bundle_digest()
+    current = week_totals(db, day, version, digest)
+    prior = week_totals(db, day - timedelta(days=7), version, digest)
     return dict(schema="agentctl.weekly.v1", timezone="UTC", current=current, previous=prior,
                 savings_tokens=None, scope="By turn start. Partial usage is separate. Imported comparisons are separate from daily usage.")
 
@@ -158,6 +174,21 @@ def week_markdown(report):
                   f"有局部用量證據的中斷共 {g['partial']} 輪。中斷用量另列，補帳與校正不重複相加。",
                   "", f"可檢查技能讀取的具名完成輪次共 {g['observable_turns']} 輪，其中 {g['read_turns']} 輪觀察到讀取。"
                   f"有推薦的 {g['suggested_turns']} 輪中，{g['matched_turns']} 輪讀取了推薦的技能。"]
+    choice = now["choices"]
+    lines += ["", "## Hook 與技能選擇", "",
+              f"預期版本 {now['expected_version']}。每個對話的各事件只保留最後一次觀測，並非歷史總次數。"]
+    if not now["runtime"]:
+        lines.append("本週未觀測到 Hook 版本。")
+    for event in now["runtime"]:
+        status = "相符" if event["matches"] else "版本或摘要不同"
+        lines.append(f"- {event['event']} · {event['version']} · {event['threads']} 個對話 · {status}")
+    if any(not e["matches"] and e["event"] == "UserPromptSubmit" for e in now["runtime"]):
+        lines.append("有對話仍記錄舊版送出事件。請在該對話執行 daily doctor，確認信任設定，重開後再核對。")
+    if choice["observed"]:
+        lines.append(f"已檢查 {choice['observed']} 輪，依實測推薦 {choice['selected']} 輪，"
+                     f"其中建議擷取日誌 {choice['helper']} 輪。推薦不代表已執行。")
+    else:
+        lines.append("本週尚無新版技能選擇紀錄。")
     lines += comparison_lines(now["comparisons"])
     if not prior["total"] and not prior["comparisons"]:
         lines += ["", "前一週沒有紀錄。"]

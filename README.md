@@ -162,3 +162,4 @@ agentctl trial show TRIAL_ID
 
 `python -B -X utf8 -m unittest -v` 使用隔離的暫存設定。若異常中止留下 policy.lock 或 plans/ID.lock，或前次程序殘留的 running，先確認沒有寫入程序再移除對應的空鎖目錄。逾時只約束直接啟動的 adapter 程序，衍生程序由 adapter 負責清理。已有紀錄的計畫請依實際結果補登，或另建計畫重跑。
 
+[Diagnose a stale Codex thread and preview evidence-based skill suggestions](docs/daily.md).
