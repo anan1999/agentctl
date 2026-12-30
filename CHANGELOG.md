@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0
+
+- Import paired skill trials and show coverage, regressions and token differences in the private weekly report.
+
 ## 0.12.1
 
 - Protect corrected and partial usage when a Desktop thread still runs an earlier observer.

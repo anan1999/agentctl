@@ -2,6 +2,19 @@
 
 Recognize a registered GitHub project, suggest up to four local skills and keep a private per-turn journal. This optional integration runs on demand. It never calls a model, launches an adapter, grants trust or changes billing. It does not enforce a spending limit on Codex itself. Use [protected dispatch](budget.md) when you need a preflight.
 
+## Phase 1.8 · Paired skill evidence
+
+Compare actual [Token Lab scenarios](https://github.com/anan1999/codex-token-lab/blob/main/cases/skill-pairs/README.md) separately from daily activity. Verify a trusted local batch before importing it.
+
+```sh
+anan-agentctl daily import-pairs /private/run/results.json
+anan-agentctl daily weekly
+```
+
+The import stores derived counts and hashes under the UTC week of the batch start. Identical reimports are safe. A changed batch under the same ID is rejected. The public schema has no authentication, so only import evidence you trust. The weekly reader never launches a model.
+
+For weeks with evidence, `weekly/YYYY-Www-skills.md` mirrors the integrated report. Use that path if an old client still rewrites the legacy filename. The next eligible hook refreshes the current and previous weeks. Existing clients need the new bundle to render this section. The JSON field `current.comparisons` is separate from activity totals. A shared control can occur in several contrasts but counts once in batch usage. Missing pairs are inconclusive. Any failed check that passed in the control stays visible as a regression. Positive savings mean fewer input plus output tokens. Only complete, all-correct comparisons qualify for same-quality savings. The top-level `savings_tokens` stays null because the trials cannot estimate savings across all daily work.
+
 ## Phase 1.7 · Weekly usage and reconciliation
 
 ```sh

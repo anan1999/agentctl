@@ -17,7 +17,7 @@ SCHEMA = "agentctl.daily.v1"
 
 
 LOCAL_ID = r"project-[0-9a-f]{24}"
-HOOK_VERSION = "1.7"
+HOOK_VERSION = "1.8"
 
 
 def recovery_start(db, slug, digest):
@@ -193,6 +193,9 @@ def connect(folder):
             recommended TEXT NOT NULL, started_ms INTEGER NOT NULL, elapsed_ms INTEGER,
             state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER);
         CREATE TABLE IF NOT EXISTS desktop_projects (slug TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS skill_trials (
+            batch TEXT PRIMARY KEY, week TEXT NOT NULL, digest TEXT NOT NULL, summary TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS trials_by_week ON skill_trials(week);
         CREATE TABLE IF NOT EXISTS usage_review (id TEXT PRIMARY KEY, previous_total INTEGER);
         CREATE TABLE IF NOT EXISTS desktop_usage (id TEXT PRIMARY KEY, locator INTEGER NOT NULL, sample TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS protected_reviews (id TEXT PRIMARY KEY);

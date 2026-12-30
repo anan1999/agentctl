@@ -38,6 +38,8 @@ def commands(sub):
     forget.add_argument("project")
     weeks = actions.add_parser("weekly", help="Compare UTC ISO weeks and refresh private Markdown")
     weeks.add_argument("--week", help="ISO week, e.g. 2026-W52 (default: current UTC week)")
+    pairs = actions.add_parser("import-pairs", help="Add a trusted local comparison batch to its UTC week")
+    pairs.add_argument("path", type=Path)
     report = actions.add_parser("report")
     report.add_argument("--limit", type=int, default=100)
     hooks = actions.add_parser("hooks", allow_abbrev=False)
@@ -206,6 +208,27 @@ def health(folder, codex_home):
     return result
 
 
+def import_pairs(folder, path):
+    from agentctl_data import skill_pairs
+    from datetime import datetime, timezone
+
+    doc = skill_pairs.load(path)
+    summary = skill_pairs.results(doc)
+    label = weekly.week_id(datetime.fromtimestamp(doc["started_ms"] // 1000, timezone.utc))
+    fingerprint = skill_pairs.digest(doc)
+    with closing(daily.connect(folder)) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT digest FROM skill_trials WHERE batch=?", (doc["batch"],)).fetchone()
+            if existing and existing[0] != fingerprint:
+                raise ValueError("Conflicting evidence for an existing batch")
+            if not existing:
+                db.execute("INSERT INTO skill_trials VALUES (?,?,?,?)",
+                           (doc["batch"], label, fingerprint, json.dumps(summary)))
+        weekly.publish_weeks(folder, db, label)
+    return dict(imported=not existing, week=label, digest=fingerprint, evidence=summary)
+
+
 def run(args):
     folder = args.home.expanduser().resolve() / "daily-v1"
     if args.action == "doctor":
@@ -233,6 +256,8 @@ def run(args):
             db.execute("DELETE FROM desktop_since WHERE slug=?", (args.project,))
             changed = db.execute("DELETE FROM projects WHERE slug=?", (args.project,)).rowcount
         return dict(removed=bool(changed))
+    if args.action == "import-pairs":
+        return import_pairs(folder, args.path)
     if args.action == "weekly":
         weekly.week_start(args.week)
         daily.report(folder, 1)

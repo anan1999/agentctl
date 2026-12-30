@@ -1,5 +1,7 @@
 # agentctl
 
+[Skill 成對實測與週報](docs/daily.md) · 按版本比較有無指引的得分與 Token，將測試用量和日常用量分開。
+
 [Codex 日常工作流程](docs/daily.md) · 可選擇為本機 Git 專案啟用匿名代號、Hook 健康檢查與桌面版 Token 補帳。
 
 [預算管理與自動選擇](docs/budget.md) · `anan-agentctl budget protect` 啟用共用保護。`auto` 預設只預覽，執行前檢查訂閱或單次贈額確認。額度不明即停止，不自動換來源。
