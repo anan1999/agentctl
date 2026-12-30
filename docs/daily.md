@@ -118,3 +118,24 @@ anan-agentctl daily hooks --remove --apply
 ```
 
 Unregistering stops new observations and preserves history. Remove the exact hooks with the installing version before changing Python or upgrading the bundle. Unexpected edits require review. Removal preserves unrelated groups, local history, backups and installed scripts. To clear history, archive the private daily directory after removing hooks and stopping active sessions. Never delete or reset a budget ledger.
+
+## Phase 1.9 · Diagnose the active thread and preview skill choices
+
+Run `anan-agentctl --json daily doctor` in the affected thread. Compare `version`, `script_matches`, `configuration`, `observed_version`, `outdated_events` and `next_action`. The most recent submit is evaluated separately from older Stop and Interrupt records. A matching submit only confirms an observed command. Trust, skill reads and task success require separate evidence.
+
+For a three-command upgrade, get the **old** SHA-256 from the prior installation's doctor output. Preview first with the new installation. Substitute the actual digest below.
+
+```sh
+anan-agentctl --json daily hooks --upgrade-from OLD_DIGEST
+anan-agentctl --json daily hooks --upgrade-from OLD_DIGEST --apply
+anan-agentctl --json daily doctor
+```
+
+The previous script and all three command groups must match. The installer backs up the configuration and replaces the three entries together, leaving previous scripts intact. Review each new command in Codex. If the next submit shows an older digest, reopen that conversation in a refreshed client and submit a new message. Check again in the same thread. Installation cannot force an active client to reload. Do not edit trusted scripts in place.
+
+When a named project has registered hints, UserPromptSubmit checks the first 8,192 characters locally. To preview with the same hints, pipe a task to `anan-agentctl --json daily suggest` from that checkout. The preview accepts up to 32 KiB of UTF-8 on stdin. It returns reasons and version diagnostics without recording a turn. It never executes a skill or starts inference.
+
+- Route only the registered agentctl-manager, skillctl-manager and failure-triage names. Other project instructions remain available. Anonymous projects keep their existing generic hints.
+- Look at the 32 most recently imported summaries. Use the newest same-project, same-name result within 90 days. Conflicting timestamps, changed guides, fewer than two pairs, missing comparisons or lost checks prevent promotion. Match the local Codex skills folder with LF/CRLF equivalence.
+- Prefer the largest gain in fraction of checks passed, then relative token saving. A tie in quality requires perfect checks and positive savings. At most one evaluated guide is suggested. Only the pinned log study and matching first_error.py can recommend an excerpt.
+- The weekly report counts decisions separately from reads and summarizes the last observed event of each kind per thread. A stale event can remain until that event recurs. No prompt text, account data or model calls are needed for routing. Historical trials are guidance for related tasks, with no guaranteed savings.

@@ -17,7 +17,7 @@ SCHEMA = "agentctl.daily.v1"
 
 
 LOCAL_ID = r"project-[0-9a-f]{24}"
-HOOK_VERSION = "1.8"
+HOOK_VERSION = "1.9"
 
 
 def recovery_start(db, slug, digest):
@@ -214,6 +214,8 @@ def connect(folder):
         CREATE TABLE IF NOT EXISTS hook_health (
             thread_hash TEXT, event TEXT, version TEXT, digest TEXT, seen_ms INTEGER, duration_ms INTEGER,
             status TEXT, PRIMARY KEY (thread_hash,event));
+        CREATE TABLE IF NOT EXISTS skill_choices (
+            id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, selected TEXT, helper INTEGER);
         CREATE INDEX IF NOT EXISTS by_thread ON turns(thread_hash, project, started_ms);
         CREATE INDEX IF NOT EXISTS recent ON turns(started_ms DESC);
     """)
@@ -253,16 +255,32 @@ def observe(folder, event, classify):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, RecursionError):
         status = "reconcile_unavailable"
     try:
+        touch(folder, event, start, status)
         if __name__ == "__main__":
             try:
                 with closing(connect(folder)) as db:
                     publish_weeks(folder, db)
             except (OSError, ValueError, sqlite3.Error):
-                status = "weekly_unavailable"
-        touch(folder, event, start, status)
+                touch(folder, event, start, "weekly_unavailable")
     except (OSError, sqlite3.Error):
         pass
     return note
+
+
+def suggest(db, slug, prompt, hints, now, skills=None):
+    if anonymous(slug):
+        return dict(selected=None, helper=None, reasons={}, recommended=hints)
+    if __name__ == "__main__":
+        pick, home = choose, desktop_home
+    else:
+        from agentctl_data.skill_choice import choose as pick
+        from agentctl_data.desktop import desktop_home as home
+    try:
+        rows = db.execute("SELECT summary FROM skill_trials ORDER BY rowid DESC LIMIT 32")
+        batches = [json.loads(row[0]) for row in rows if len(row[0]) <= 1048576]
+        return pick(slug, prompt, hints, batches, skills or home() / "skills", now)
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError, ArithmeticError, OSError):
+        return dict(selected=None, helper=None, reasons={}, recommended=[], unavailable=True)
 
 
 def record_event(folder, event, classify, slug):
@@ -287,6 +305,8 @@ def record_event(folder, event, classify, slug):
         if (not isinstance(hints, list) or len(hints) > 4
                 or not all(isinstance(x, str) and re.fullmatch(SLUG, x) for x in hints)):
             return {}
+        choice = suggest(db, slug, prompt, hints, now)
+        hints = choice["recommended"]
         model = event.get("model")
         if not isinstance(model, str) or not re.fullmatch(r"gpt-[a-z0-9.-]{1,64}", model):
             model = None
@@ -294,7 +314,11 @@ def record_event(folder, event, classify, slug):
                               (key, sha256(session.encode()).hexdigest(), "hook", slug, model, level, json.dumps(hints), now))
         if not inserted.rowcount:
             return {}
-        note = f"Daily project: {slug}. Estimated scope: {level}."
+        db.execute("INSERT INTO skill_choices VALUES (?,?,?)",
+                   (key, choice["selected"], int(bool(choice["helper"]))))
+        note = f"Daily project: {slug}. Estimated scope: {level}. Hook v{HOOK_VERSION}."
+        if choice["helper"]:
+            note += " For relevant logs consider the local failure-triage first_error.py excerpt."
         if hints:
             note += " Consider only if relevant: " + ", ".join(hints) + "."
         note += " Verify changes locally. Report skipped tests and missing evidence."

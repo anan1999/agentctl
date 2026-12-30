@@ -11,7 +11,7 @@ import tempfile
 from uuid import uuid4
 
 import routing
-from agentctl_data import daily, desktop, weekly
+from agentctl_data import daily, desktop, weekly, skill_choice
 from agentctl_data.atomic import replace_checked
 from harness_v1 import read_json
 
@@ -24,6 +24,7 @@ def commands(sub):
     daily_cmd = sub.add_parser("daily", help="Recognize registered projects and observe Codex turns")
     actions = daily_cmd.add_subparsers(dest="action", required=True)
     actions.add_parser("doctor", help="Inspect the hook bundle and last observed version")
+    actions.add_parser("suggest", help="Preview current project guidance from a task on stdin")
     local = actions.add_parser("local-git", allow_abbrev=False)
     switch = local.add_mutually_exclusive_group()
     switch.add_argument("--enable", action="store_true")
@@ -45,6 +46,7 @@ def commands(sub):
     hooks = actions.add_parser("hooks", allow_abbrev=False)
     hooks.add_argument("--codex-home", type=Path,
                        default=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex"))
+    hooks.add_argument("--upgrade-from", metavar="SHA256", help="Replace three intact, reviewed commands together")
     hooks.add_argument("--apply", action="store_true")
     hooks.add_argument("--remove", action="store_true")
 
@@ -58,17 +60,35 @@ def command(argv):
     return shlex.join(argv)
 
 
-def artifact(folder):
+def bundle_source():
     # No imports from the active checkout, including when launched in untrusted directories.
     source = "\n\n".join(Path(module.__file__).read_text(encoding="utf-8")
-                         for module in (routing, desktop, weekly, daily)).encode()
+                         for module in (routing, desktop, weekly, skill_choice, daily)).encode()
+    return source
+
+
+def bundle_digest():
+    return sha256(bundle_source()).hexdigest()
+
+
+def artifact(folder):
+    source = bundle_source()
     digest = sha256(source).hexdigest()
     script = folder / digest / "codex_daily.py"
     return script, source, command([sys.executable, "-I", "-S", "-B", str(script)])
 
 
-def configure(folder, codex_home, apply, remove):
+def configure(folder, codex_home, apply, remove, upgrade_from=None):
     script, source, cmd = artifact(folder)
+    previous = None
+    if upgrade_from is not None:
+        if remove or not re.fullmatch(r"[a-f0-9]{64}", upgrade_from) or upgrade_from == script.parent.name:
+            raise ValueError("Expected a different installed digest for an upgrade")
+        old = folder / upgrade_from / "codex_daily.py"
+        if (old.is_symlink() or old.parent.is_symlink() or not old.is_file()
+                or old.stat().st_size > 1048576 or sha256(old.read_bytes()).hexdigest() != upgrade_from):
+            raise ValueError("Previous script is missing or changed")
+        previous = command([sys.executable, "-I", "-S", "-B", str(old)])
     target = codex_home / "hooks.json"
     if target.is_symlink() or codex_home.is_symlink():
         raise ValueError("Refusing a linked hook destination")
@@ -90,6 +110,14 @@ def configure(folder, codex_home, apply, remove):
             raise ValueError("Invalid event list")
         current = [item for item in items if any(h.get("statusMessage") == LABEL
                    for h in item.get("hooks", []))]
+        if previous:
+            old_entry = group(3 if event == "Interrupt" else HOOK_TIMEOUT)
+            old_entry["hooks"][0]["command"] = previous
+            if current != [old_entry]:
+                raise ValueError("Expected one matching previous command for every event")
+            items[items.index(old_entry)] = entry
+            changes.append(event)
+            continue
         if current and current != [entry] and current != [group(3)]:
             raise ValueError("Existing daily hook differs. Review it before replacing.")
         if remove and current:
@@ -136,7 +164,36 @@ def configure(folder, codex_home, apply, remove):
     return dict(result, applied=True)
 
 
+def diagnose(info):
+    """Distinguish the latest submit from older lifecycle events and derived state."""
+    events = info["last_events"]
+    stale = sorted(k for k, v in events.items() if not v["matches"])
+    submit = events.get("UserPromptSubmit")
+    if info["configuration"] != "current":
+        action = "review_configuration"
+    elif not info["script_matches"]:
+        action = "review_script"
+    elif info.get("diagnostic") and not submit:
+        action = "inspect_journal"
+    elif not submit:
+        action = "check_trust_then_submit"
+    elif not submit["matches"]:
+        action = "reopen_thread_then_submit"
+    elif submit["status"] != "observed":
+        action = "inspect_recording"
+    elif any(events[k]["seen_ms"] >= submit["seen_ms"] for k in stale):
+        action = "review_mixed_runtime"
+    else:
+        action = "submit_verified"
+    return dict(info, next_action=action, outdated_events=stale,
+                observed_version=submit["version"] if submit else None)
+
+
 def health(folder, codex_home):
+    return diagnose(inspect_health(folder, codex_home))
+
+
+def inspect_health(folder, codex_home):
     """Inspect installation and measured execution separately, without reconciling."""
     script, source, _ = artifact(folder)
     expected = sha256(source).hexdigest()
@@ -174,7 +231,8 @@ def health(folder, codex_home):
             digest = sha256(session.encode()).hexdigest()
             for r in db.execute("SELECT * FROM hook_health WHERE thread_hash=?", (digest,)):
                 result["last_events"][r["event"]] = dict(
-                    version=r["version"], matches=r["digest"] == expected, seen_ms=r["seen_ms"],
+                    version=r["version"], matches=r["digest"] == expected and r["version"] == daily.HOOK_VERSION,
+                    seen_ms=r["seen_ms"],
                     duration_ms=r["duration_ms"], status=r["status"])
             submit = result["last_events"].get("UserPromptSubmit")
             if submit:
@@ -233,11 +291,29 @@ def run(args):
     folder = args.home.expanduser().resolve() / "daily-v1"
     if args.action == "doctor":
         return health(folder, desktop.desktop_home())
+    if args.action == "suggest":
+        import time
+        info = health(folder, desktop.desktop_home())
+        slug = daily.resolve_project(folder, Path.cwd())
+        if not slug:
+            raise ValueError("No enabled project")
+        task = sys.stdin.buffer.read(32769)
+        if len(task) > 32768:
+            raise ValueError("Task exceeds 32 KiB")
+        with closing(desktop.desktop_db(folder / "turns.sqlite3")) as db:
+            row = db.execute("SELECT hints FROM projects WHERE slug=?", (slug,)).fetchone()
+            hints = json.loads(row[0]) if row else []
+            if not isinstance(hints, list) or len(hints) > 4 or not all(
+                    isinstance(x, str) and re.fullmatch(daily.SLUG, x) for x in hints):
+                raise ValueError("Invalid project hints")
+            choice = daily.suggest(db, slug, task.decode(), hints, int(time.time()*1000))
+        return dict(project=slug, choice=choice, next_action=info["next_action"],
+                    observed_version=info["observed_version"], expected_version=info["version"])
     if args.action == "local-git":
         enabled = True if args.enable else False if args.disable else None
         return dict(local_git=daily.local_policy(folder, enabled))
     if args.action == "hooks":
-        return configure(folder, args.codex_home.expanduser(), args.apply, args.remove)
+        return configure(folder, args.codex_home.expanduser(), args.apply, args.remove, args.upgrade_from)
     if args.action == "register":
         return dict(registered=daily.register(folder, args.checkout.resolve(), args.skill, args.desktop))
     if args.action == "sync":
